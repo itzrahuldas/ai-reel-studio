@@ -451,6 +451,11 @@ export default function ReelDetailPage() {
     enabled: !!videoAssetId,
   });
 
+  const { data: sourceImage } = useQuery<MediaAsset>({
+    queryKey: ["media-asset", project?.source_image_id],
+    queryFn: () => apiClient.getMediaAsset(project!.source_image_id!),
+    enabled: !!project?.source_image_id,
+  });
   const { data: thumbnailAsset } = useQuery<MediaAsset>({
     queryKey: ["media-asset", version?.thumbnail_asset_id],
     queryFn: () => apiClient.getMediaAsset(version!.thumbnail_asset_id!),
@@ -564,6 +569,7 @@ export default function ReelDetailPage() {
   const isGenerating = GENERATING_STATUSES.has(project.status);
   const isRendering = project.status === "rendering";
   const canRender = project.status === "ready_for_review" || project.status === "failed_render";
+  const sourceImageUrl = assetMediaUrl(sourceImage);
   const videoUrl = resolveMediaUrl(version?.rendered_video_url) ?? assetMediaUrl(videoAsset);
   const thumbnailUrl = resolveMediaUrl(version?.thumbnail_url) ?? assetMediaUrl(thumbnailAsset);
   const audioUrl =
@@ -692,11 +698,11 @@ export default function ReelDetailPage() {
 
       <div className="grid lg:grid-cols-2 gap-6">
         <div className="space-y-4">
-          {project.source_image_id && (
+          {sourceImageUrl && (
             <SectionCard title="Reference Image">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={API_BASE + "/static/uploads/" + project.source_image_id}
+                src={sourceImageUrl}
                 alt="Reference"
                 className="rounded-lg w-full object-cover max-h-48"
                 onError={(e) => {
