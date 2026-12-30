@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-echo "?? Bootstrapping AI Reel Studio environment..."
+echo "Bootstrapping AI Reel Studio environment..."
 
 # Create necessary directories
 mkdir -p apps/worker/tmp
@@ -21,7 +21,7 @@ fi
 # Copy .env.example if .env doesn't exist
 if [ ! -f .env ]; then
     cp .env.example .env
-    echo "??  Created .env from .env.example. Please fill in your secrets."
+    echo "Created .env from .env.example. Please fill in your secrets."
 fi
 
-echo "? Bootstrap complete! You can now run: docker compose up -d"
+echo "Bootstrap complete! You can now run: docker compose up -d"
