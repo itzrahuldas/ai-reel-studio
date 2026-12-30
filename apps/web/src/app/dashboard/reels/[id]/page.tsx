@@ -9,6 +9,7 @@ import type {
   ReelProject,
   ReelVersion,
   GenerationJob,
+  AIUsage,
   RenderJob,
   PublishJob,
   UsageLimitError,
@@ -122,6 +123,68 @@ function GenerationTimeline({ jobs }: { jobs: GenerationJob[] }) {
           </div>
         ))}
       </div>
+    </SectionCard>
+  );
+}
+
+function formatSeconds(milliseconds: number): string {
+  return (milliseconds / 1000).toFixed(1) + " s";
+}
+
+function formatCost(cost: number | null): string {
+  return cost === null ? "unknown" : "$" + cost.toFixed(5);
+}
+
+function AIUsageCard({ usage }: { usage: AIUsage }) {
+  return (
+    <SectionCard title="AI Usage">
+      <div className="overflow-x-auto">
+        <table className="w-full text-xs text-gray-300 tabular-nums">
+          <caption className="sr-only">AI calls made for this reel, over all its versions</caption>
+          <thead className="text-gray-500">
+            <tr>
+              <th scope="col" className="py-1 pr-3 text-left font-medium">Call</th>
+              <th scope="col" className="py-1 pr-3 text-right font-medium">Tokens in / out</th>
+              <th scope="col" className="py-1 pr-3 text-right font-medium">Cost</th>
+              <th scope="col" className="py-1 text-right font-medium">Time</th>
+            </tr>
+          </thead>
+          <tbody>
+            {usage.calls.map((call) => (
+              <tr key={call.started_at + call.operation} className="border-t border-gray-800">
+                <td className="py-1 pr-3">
+                  {call.operation.replace(/_/g, " ")}
+                  {!call.succeeded && <span className="text-red-400"> (failed)</span>}
+                  <span className="block text-gray-500">{call.model}</span>
+                </td>
+                <td className="py-1 pr-3 text-right">
+                  {call.input_tokens === null
+                    ? "not reported"
+                    : call.input_tokens.toLocaleString() + " / " + call.output_tokens?.toLocaleString()}
+                </td>
+                <td className="py-1 pr-3 text-right">{formatCost(call.cost_usd)}</td>
+                <td className="py-1 text-right">{formatSeconds(call.duration_ms)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="border-t border-gray-700 font-semibold text-white">
+              <th scope="row" className="py-1 pr-3 text-left">Total</th>
+              <td className="py-1 pr-3 text-right">
+                {usage.input_tokens.toLocaleString() + " / " + usage.output_tokens.toLocaleString()}
+              </td>
+              <td className="py-1 pr-3 text-right">{formatCost(usage.cost_usd)}</td>
+              <td className="py-1 text-right">{formatSeconds(usage.duration_ms)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      {usage.calls_without_cost > 0 && (
+        <p className="mt-2 text-xs text-amber-300">
+          The total leaves out {usage.calls_without_cost} call
+          {usage.calls_without_cost === 1 ? "" : "s"} with an unknown cost.
+        </p>
+      )}
     </SectionCard>
   );
 }
@@ -331,6 +394,13 @@ export default function ReelDetailPage() {
     refetchInterval: () =>
       project && GENERATING_STATUSES.has(project.status) ? 3000 : false,
     enabled: !!id,
+  });
+
+  const { data: aiUsage } = useQuery<AIUsage>({
+    // The status is part of the key, so the totals load again when a generation ends.
+    queryKey: ["reel-project-ai-usage", id, project?.latest_version_id, project?.status],
+    queryFn: () => apiClient.getReelProjectAIUsage(id),
+    enabled: !!project,
   });
 
   const regenerateMutation = useMutation({
@@ -648,6 +718,7 @@ export default function ReelDetailPage() {
             )
           )}
 
+          {aiUsage && aiUsage.calls.length > 0 && <AIUsageCard usage={aiUsage} />}
           {jobs && jobs.length > 0 && <GenerationTimeline jobs={jobs} />}
           {renderJobs && renderJobs.length > 0 && <RenderTimeline jobs={renderJobs} />}
         </div>

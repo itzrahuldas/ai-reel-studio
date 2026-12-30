@@ -160,6 +160,29 @@ export interface GenerationJob {
   updated_at: string;
 }
 
+export interface AICall {
+  operation: string;
+  provider: string;
+  model: string;
+  started_at: string;
+  duration_ms: number;
+  input_tokens: number | null;
+  cached_input_tokens: number | null;
+  output_tokens: number | null;
+  cost_usd: number | null;
+  succeeded: boolean;
+  error_type: string | null;
+}
+
+export interface AIUsage {
+  calls: AICall[];
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+  calls_without_cost: number;
+  duration_ms: number;
+}
+
 export interface CreateReelProjectRequest {
   workspace_id?: string;
   prompt: string;
@@ -558,6 +581,11 @@ class ApiClient {
     const res = await this.client.get<GenerationJob[]>(
       `/api/v1/reel-projects/${projectId}/jobs`
     );
+    return res.data;
+  }
+
+  async getReelProjectAIUsage(projectId: string): Promise<AIUsage> {
+    const res = await this.client.get<AIUsage>(`/api/v1/reel-projects/${projectId}/ai-usage`);
     return res.data;
   }
 
