@@ -1,18 +1,8 @@
-# Security Policy
+# Security policy
 
-## Supported Versions
+## Report a problem
 
-| Version | Supported          |
-| ------- | ------------------ |
-| v0.1.x  | :white_check_mark: |
+Please don't put the details of a security problem in a public issue. Open an issue that only says
+that you found one, and we'll agree on a private way to share the details.
 
-## Reporting a Vulnerability
-
-If you discover a security vulnerability within AI Reel Studio, please send an e-mail to security@example.com. All security vulnerabilities will be promptly addressed.
-
-Please do not report security vulnerabilities through public GitHub issues.
-
-## Guidelines
-- Do not commit secrets, tokens, or passwords to the repository.
-- Ensure all environment variables containing secrets are configured securely in production.
-- Keep dependencies updated using dependabot or similar tools.
+[`docs/SECURITY.md`](docs/SECURITY.md) lists what the app protects today and what is still missing.

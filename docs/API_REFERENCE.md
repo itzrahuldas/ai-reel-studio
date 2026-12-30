@@ -1,377 +1,106 @@
-# API Reference — AI Reel Studio
+# API reference
 
-**Version:** 0.1.0
-**Base URL:** `http://localhost:8000/api/v1`
-**Auth:** Bearer JWT token in `Authorization` header
+Base URL: `http://localhost:8000/api/v1`. The running API shows every field at
+`http://localhost:8000/docs`.
 
----
-
-## Authentication
-
-All endpoints except `/health`, `/api/v1/health/*`, and `/api/v1/auth/*` require:
-```
-Authorization: Bearer <access_token>
-```
-
----
-
-## Error Response Shape
-
-All errors return:
-```json
-{
-  "error": {
-    "code": "RESOURCE_NOT_FOUND",
-    "message": "Reel project not found",
-    "request_id": "req_abc123",
-    "details": {}
-  }
-}
-```
-
-**Error Codes:**
-| Code                   | HTTP Status | Description                    |
-|------------------------|-------------|--------------------------------|
-| VALIDATION_ERROR       | 422         | Request body validation failed |
-| UNAUTHORIZED           | 401         | Missing or invalid token       |
-| FORBIDDEN              | 403         | Insufficient permissions       |
-| RESOURCE_NOT_FOUND     | 404         | Entity not found               |
-| CONFLICT               | 409         | State conflict (e.g. already published) |
-| USAGE_LIMIT_EXCEEDED   | 402         | Plan quota reached for an expensive action |
-| RATE_LIMITED           | 429         | Too many requests              |
-| INTERNAL_ERROR         | 500         | Unexpected server error        |
-| SERVICE_UNAVAILABLE    | 503         | Upstream dependency failure    |
-| AI_PROVIDER_SETUP_REQUIRED | 503     | OpenAI provider selected without server API key |
-
-Usage limit responses use FastAPI's `detail` field:
-```json
-{
-  "detail": {
-    "code": "USAGE_LIMIT_EXCEEDED",
-    "message": "You have reached your monthly publish limit.",
-    "plan_key": "FREE",
-    "limit": 2,
-    "used": 2,
-    "upgrade_required": true
-  }
-}
-```
-
----
+Send `Authorization: Bearer <access_token>` with every request except register, login, the plan
+list, the health checks, the Instagram callback and the Stripe webhook. A token lasts 60 minutes.
 
 ## Endpoints
 
-### Health
-```
-GET /health
-Response 200:
-{ "status": "ok", "service": "api", "environment": "staging", "version": "0.1.0" }
+| Method and path | What it does |
+| --- | --- |
+| **Sign-in** | |
+| `POST /auth/register` | Create a user and a workspace |
+| `POST /auth/login` | Get an access token |
+| `GET /auth/me` | The signed-in user |
+| `POST /auth/logout` | Does nothing on the server; the client drops the token |
+| **Workspaces** | |
+| `GET /workspaces/`, `POST /workspaces/` | List or create |
+| `GET /workspaces/{id}`, `GET /workspaces/{id}/members` | One workspace, its members |
+| **Media** | |
+| `POST /media-assets/upload` | Upload a JPEG, PNG or WebP, at most 20 MB |
+| `GET /media-assets/{id}`, `GET /media-assets/{id}/view` | Details, or the file |
+| **Reels** | |
+| `GET /reel-projects/`, `POST /reel-projects/` | List, or create one and start the generation |
+| `GET /reel-projects/{id}` | A reel with its newest version |
+| `POST /reel-projects/{id}/regenerate` | Generate a new version |
+| `GET /reel-projects/{id}/jobs` | Generation jobs |
+| `GET /reel-projects/{id}/ai-usage` | AI calls with tokens, cost and time, and the totals |
+| `GET /reel-projects/ai/provider-status` | Which AI providers are active |
+| `GET /reel-projects/{id}/editor` | Data for the editor |
+| `PUT /reel-projects/{id}/versions/{version_id}` | Save edits |
+| `POST /reel-projects/{id}/versions/{version_id}/clone` | Copy a version |
+| `POST /reel-projects/{id}/render`, `GET .../render-jobs` | Render the video, list renders |
+| **Publishing** | |
+| `POST /reel-projects/{id}/publish` | Publish now |
+| `POST /reel-projects/{id}/schedule` | Publish later: 2 minutes to 90 days ahead |
+| `GET /reel-projects/{id}/publish-jobs` | List publish jobs |
+| `POST /reel-projects/publish-jobs/{job_id}/retry` | Try a failed job again |
+| `DELETE /reel-projects/publish-jobs/{job_id}/schedule` | Cancel a scheduled job |
+| **Instagram** | |
+| `POST /integrations/instagram/connect`, `/reconnect` | Start the Meta sign-in |
+| `GET /integrations/instagram/callback` | Meta sends the user back here |
+| `GET /integrations/instagram/status`, `/accounts` | Connected accounts |
+| `DELETE /integrations/instagram/accounts/{id}` | Disconnect |
+| `POST /integrations/instagram/mock-connect` | Add a made-up account (development only) |
+| **Billing** | |
+| `GET /billing/plans`, `GET /billing/usage` | Plans, and the quota used this month |
+| `POST /billing/checkout`, `POST /billing/portal` | Stripe Checkout and Customer Portal links |
+| `POST /billing/webhooks/stripe` | Stripe events |
+| `POST /billing/dev/*` | Change the plan or usage by hand (development only) |
+| **Health** | |
+| `GET /health` (no `/api/v1`) | The process is up |
+| `GET /health/readiness`, `GET /health/config` | Database, Redis and storage checks; active modes |
 
-GET /api/v1/health/readiness
-Response 200:
-{
-  "status": "ready",
-  "service": "api",
-  "environment": "staging",
-  "version": "0.1.0",
-  "checks": {
-    "database": { "status": "ok" },
-    "redis": { "status": "ok", "required": true },
-    "celery_broker": { "status": "ok", "required": true },
-    "storage": { "status": "ok", "provider": "local" },
-    "config": { "status": "ok" }
-  }
-}
+## Example: AI usage of a reel
 
-GET /api/v1/health/config
-Response 200:
-{
-  "service": "api",
-  "environment": "staging",
-  "version": "0.1.0",
-  "generation_mode": "async",
-  "render_mode": "async",
-  "publish_mode": "async",
-  "stripe_mode": "mock",
-  "instagram_mode": "mock",
-  "ai_provider": "mock",
-  "image_analysis_provider": "mock",
-  "tts_provider": "mock",
-  "storage_provider": "local",
-  "api_public_base_url_configured": true,
-  "frontend_url_configured": true,
-  "storage_public_base_url_configured": false
-}
-```
-
-`/api/v1/health/config` never returns secret values, token values, webhook
-secrets, API keys, or raw credentials.
-
-### Auth
-```
-POST /api/v1/auth/register
-Body: { email, password, full_name }
-Response 201: { user_id, email, access_token }
-
-POST /api/v1/auth/login
-Body: { email, password }
-Response 200: { access_token, token_type: "bearer", expires_in: 3600 }
-
-POST /api/v1/auth/refresh
-Body: { refresh_token }
-Response 200: { access_token, expires_in }
-
-POST /api/v1/auth/logout
-Response 200: { message: "logged out" }
-```
-
-### Workspaces
-```
-GET  /api/v1/workspaces              → list user's workspaces
-POST /api/v1/workspaces              → create workspace
-GET  /api/v1/workspaces/{id}         → get workspace
-PATCH /api/v1/workspaces/{id}        → update workspace
-GET  /api/v1/workspaces/{id}/members → list members
-POST /api/v1/workspaces/{id}/members → invite member
-DELETE /api/v1/workspaces/{id}/members/{user_id} → remove member
-```
-
-### Social Accounts
-```
-GET  /api/v1/social-accounts                         → list connected accounts
-POST /api/v1/social-accounts/instagram/connect       → initiate OAuth (returns auth_url)
-GET  /api/v1/social-accounts/instagram/callback      → OAuth callback handler
-DELETE /api/v1/social-accounts/{id}                  → disconnect account
-POST /api/v1/social-accounts/{id}/reconnect          → re-initiate OAuth for expired token
-```
-
-### Media Assets
-```
-POST /api/v1/media-assets/upload-url
-Body: { filename, mime_type, file_size, project_id? }
-Response 201: { asset_id, upload_url, expires_at }
-
-PATCH /api/v1/media-assets/{id}/confirm-upload
-Response 200: { asset_id, status: "uploaded" }
-
-GET /api/v1/media-assets/{id}
-Response 200: { asset_id, s3_key, signed_url, status, ... }
-```
-
-### Reel Projects
-```
-GET  /api/v1/reel-projects                    → list projects (paginated)
-POST /api/v1/reel-projects                    → create project
-GET  /api/v1/reel-projects/ai/provider-status → safe AI provider mode/status
-GET  /api/v1/reel-projects/{id}               → get project + latest version
-PATCH /api/v1/reel-projects/{id}              → update project settings
-DELETE /api/v1/reel-projects/{id}             → soft delete
-PATCH /api/v1/reel-projects/{id}/start-generation → trigger AI generation
-POST /api/v1/reel-projects/{id}/retry         → retry failed generation
-```
-
-`GET /api/v1/reel-projects/ai/provider-status` is authenticated and never
-returns API keys. Response:
+`GET /reel-projects/{id}/ai-usage`, shortened to one call. The numbers come from the fake client in
+`apps/api/tests/test_ai_call_log.py`, not from a real run.
 
 ```json
 {
-  "ai_provider": "mock",
-  "image_analysis_provider": "mock",
-  "tts_provider": "mock",
-  "ai_model": "gpt-4.1-mini",
-  "image_analysis_model": "gpt-4.1-mini",
-  "tts_model": "gpt-4o-mini-tts",
-  "tts_voice": "coral",
-  "configured": true,
-  "supported": true,
-  "setup_warning": null,
-  "mock_mode": true
+  "calls": [
+    {
+      "operation": "creative_plan",
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "started_at": "2026-12-30T05:05:22.947797Z",
+      "duration_ms": 43,
+      "input_tokens": 3000,
+      "cached_input_tokens": 1000,
+      "output_tokens": 800,
+      "cost_usd": 0.00061,
+      "succeeded": true,
+      "error_type": null
+    }
+  ],
+  "input_tokens": 3000,
+  "output_tokens": 800,
+  "cost_usd": 0.00061,
+  "calls_without_cost": 0,
+  "duration_ms": 43
 }
 ```
 
-If OpenAI is selected without `AI_API_KEY`, generation returns 503 before usage
-is consumed:
+`cost_usd` leaves out the calls that `calls_without_cost` counts.
 
-```json
-{
-  "detail": {
-    "code": "AI_PROVIDER_SETUP_REQUIRED",
-    "message": "OpenAI provider is selected but AI_API_KEY is not configured."
-  }
-}
-```
+## Errors
 
-Reel version responses may include `voiceover_asset_id`, `audio_asset_id`,
-`render_settings`, and `edit_metadata`. Provider metadata shown to the frontend
-is limited to safe fields such as provider names, image analysis summary,
-voiceover status, warnings, and sanitized error messages.
+| Status | Meaning |
+| --- | --- |
+| 400 | The request can't be done, for example an unsupported file type |
+| 401 | Missing, wrong or expired token |
+| 402 | The plan's quota is used up. `detail.code` is `USAGE_LIMIT_EXCEEDED` |
+| 403, 404 | Not a member of the workspace, or not found |
+| 409 | A published version can't be edited; clone it first |
+| 413 | The upload is too large |
+| 422 | A field is missing or has the wrong type |
+| 503 | OpenAI or Stripe is selected but not set up |
 
-### Reel Versions
-```
-GET  /api/v1/reel-versions/{id}               → get version detail
-PATCH /api/v1/reel-versions/{id}/caption      → update caption
-PATCH /api/v1/reel-versions/{id}/hashtags     → update hashtags
-POST /api/v1/reel-versions/{id}/approve       → approve for publishing
-POST /api/v1/reel-versions/{id}/reject        → reject version
-```
+Errors use FastAPI's shape, `{"detail": ...}`. An unexpected error returns 500 with
+`{"error": {"code", "message", "request_id"}}`. The same request ID is in the logs. All other
+responses carry it in the `X-Request-ID` header.
 
-### Generation Jobs
-```
-GET /api/v1/generation-jobs/{id}              → get job status + logs
-```
-
-Generation job responses include `provider`, `provider_metadata_json`, and
-`error_code`.
-
-### Publish Jobs
-```
-POST /api/v1/publish-jobs
-Body: { project_id, social_account_id, schedule_time? }
-Response 201: { job_id, status }
-
-GET  /api/v1/publish-jobs/{id}               → get publish job status
-POST /api/v1/publish-jobs/{id}/cancel        → cancel pending job
-```
-
----
-
-### Billing and Usage
-```
-GET  /api/v1/billing/plans
-GET  /api/v1/billing/usage
-POST /api/v1/billing/checkout
-POST /api/v1/billing/portal
-POST /api/v1/billing/webhooks/stripe
-POST /api/v1/billing/dev/mock-checkout-complete
-POST /api/v1/billing/dev/set-plan
-POST /api/v1/billing/dev/grant-usage
-```
-
-`POST /api/v1/billing/webhooks/stripe` is unauthenticated but verifies the
-`Stripe-Signature` header in live Stripe mode.
-
-Dev billing routes return 403 unless `APP_ENV=development`. Mock Stripe checkout
-also requires `STRIPE_MODE=mock`.
-
-`GET /api/v1/billing/plans` returns plan limits plus:
-
-- `plan_key`
-- `stripe_price_configured`
-- `checkout_available`
-
-`GET /api/v1/billing/usage` returns usage counters plus:
-
-- `current_plan`
-- `subscription_plan_key`
-- `subscription_status`
-- `provider`
-- `current_period_start`
-- `current_period_end`
-- `cancel_at_period_end`
-- `billing_portal_available`
-- `upgrade_available`
-- `stripe_mode`
-
-Create Checkout:
-
-```json
-POST /api/v1/billing/checkout
-Request:
-{ "plan_key": "CREATOR" }
-
-Response 200:
-{
-  "checkout_url": "https://checkout.stripe.com/...",
-  "session_id": "cs_test_...",
-  "mode": "live"
-}
-```
-
-Open Customer Portal:
-
-```json
-POST /api/v1/billing/portal
-Response 200:
-{
-  "portal_url": "https://billing.stripe.com/...",
-  "mode": "live",
-  "message": null
-}
-```
-
-Expensive reel actions can return HTTP 402:
-
-- `POST /api/v1/reel-projects`
-- `POST /api/v1/reel-projects/{id}/regenerate`
-- `POST /api/v1/reel-projects/{id}/render`
-- `POST /api/v1/reel-projects/{id}/publish`
-- `POST /api/v1/reel-projects/{id}/schedule`
-
----
-
-## Request/Response Contracts (Key Examples)
-
-### POST /api/v1/reel-projects
-```json
-Request:
-{
-  "workspace_id": "uuid",
-  "prompt": "Launch post for my bakery's new sourdough line",
-  "language": "en",
-  "tone": "warm",
-  "duration_seconds": 30,
-  "cta_text": "Order now at mybakery.com"
-}
-
-Response 201:
-{
-  "id": "uuid",
-  "status": "draft",
-  "title": "Bakery Sourdough Reel",
-  "upload_url": "https://s3.amazonaws.com/...",
-  "asset_id": "uuid",
-  "created_at": "2026-05-03T10:00:00Z"
-}
-```
-
-### GET /api/v1/reel-projects/{id}
-```json
-Response 200:
-{
-  "id": "uuid",
-  "status": "ready_for_review",
-  "title": "Bakery Sourdough Reel",
-  "prompt": "...",
-  "latest_version": {
-    "id": "uuid",
-    "version_number": 1,
-    "hook": "Your morning just got better ☕",
-    "script": "...",
-    "scenes": [...],
-    "caption": "Introducing our new Sourdough collection...",
-    "hashtags": ["#sourdough", "#bakery", "#fresh"],
-    "estimated_duration": 30,
-    "rendered_video_url": "https://signed-s3-url...",
-    "thumbnail_url": "https://signed-s3-url...",
-    "status": "ready_for_review"
-  },
-  "created_at": "...",
-  "updated_at": "..."
-}
-```
-
-### POST /api/v1/publish-jobs
-```json
-Request:
-{
-  "project_id": "uuid",
-  "social_account_id": "uuid"
-}
-
-Response 201:
-{
-  "id": "uuid",
-  "status": "queued",
-  "created_at": "..."
-}
-```
+`GET /health/readiness` always answers 200. Read `status` in the body: `ready`,
+`degraded` or `not_ready`.

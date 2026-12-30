@@ -1,302 +1,123 @@
-# 🎬 AI Reel Studio
+# AI Reel Studio
 
-> **Production-grade AI-powered platform to generate, review, and publish Instagram Reels from a text prompt and a single image.**
-
-[![CI](https://github.com/your-org/ai-reel-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/your-org/ai-reel-studio/actions/workflows/ci.yml)
+[![CI](https://github.com/itzrahuldas/ai-reel-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/itzrahuldas/ai-reel-studio/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
-[![Docker Compose Ready](https://img.shields.io/badge/docker--compose-ready-blue)](./docker-compose.yml)
 
----
+A web app that turns a text prompt and a picture into a short vertical video for Instagram. A
+language model writes the hook, script, scenes, caption and hashtags. A voice model reads the
+script. FFmpeg renders the video. You can edit the text, make new versions, and publish the reel
+now or later.
 
-## 📖 Product Overview
+The backend is FastAPI with Celery workers, PostgreSQL and Redis. The frontend is Next.js.
 
-AI Reel Studio is a full-stack SaaS platform that transforms a business idea into a complete Instagram Reel — including script, storyboard, voiceover, subtitles, video, caption, and hashtags — in minutes.
+## What is real and what is mocked
 
-The user provides:
-1. A **text prompt** or business description
-2. One **uploaded image**
-3. Optional **brand/tone/language/duration** settings
+Every paid or outside service has a mock, and the mocks are on by default. So you can run the whole
+flow without any keys.
 
-The system produces:
-1. Short-form Instagram Reel concept & script
-2. Scene-by-scene storyboard
-3. Caption + hashtags
-4. AI voiceover audio (TTS)
-5. Subtitle lines
-6. A 9:16 MP4 video (AI-generated or FFmpeg-rendered fallback)
-7. A preview page for review
-8. A manual approval flow
-9. A publish/schedule flow via the official Meta/Instagram Graph API
+| Part | Default | Real mode |
+| --- | --- | --- |
+| AI text and image analysis | **Mock**: a fixed plan built from your prompt | OpenAI, with `AI_PROVIDER=openai` and `IMAGE_ANALYSIS_PROVIDER=openai` |
+| Voice | **Mock**: a silent audio file | OpenAI, with `TTS_PROVIDER=openai` |
+| Instagram | **Mock**: a made-up account and post ID, nothing is sent | Meta Graph API, with `INSTAGRAM_INTEGRATION_MODE=live` |
+| Stripe | **Mock**: the plan changes without a payment | Stripe Checkout and webhooks, with `STRIPE_MODE=live` |
+| Video | **Real**: FFmpeg makes a 1080 x 1920 MP4 | The same |
+| Sign-in, quotas, queues, scheduling, database | **Real** | The same |
 
----
+The tests cover the OpenAI and Stripe code with fake clients. This repo has no record of a run
+against the real OpenAI, Instagram or Stripe services yet.
 
-## 🔄 Core Workflow
+OpenAI [stops](https://developers.openai.com/api/docs/deprecations) all models of its speech
+endpoint on 6 January 2027. After that date the OpenAI voice mode here won't work until it moves to
+the Realtime API. The text and image modes use `gpt-6-luna` and aren't affected.
 
-```
-User submits prompt + image
-       ↓
-AI Pipeline: analyze image → plan scenes → generate script → caption/hashtags
-       ↓
-Worker: generate voiceover → generate video or FFmpeg fallback render
-       ↓
-Review Page: user approves or regenerates
-       ↓
-Publish Job: create IG media container → poll status → publish → store result
-```
+## What each reel costs
 
-Usage limits are enforced on create/generate, regenerate, render, publish now, schedule creation, and scheduled publish execution. Retries use the job ID as the usage idempotency key so the same job is not double-charged.
+The app records each AI call with its model, tokens, cost in US dollars and time, also when the
+call fails or its answer can't be used. The reel page shows the calls and the totals, and
+`GET /api/v1/reel-projects/{id}/ai-usage` returns them.
 
-Stripe subscription billing connects `CREATOR` and `PRO` plans to hosted Checkout,
-webhook-driven subscription updates, and Stripe Customer Portal management.
+- The cost comes from the price list in
+  [`call_log.py`](./apps/api/app/services/ai/call_log.py), which names its source and date.
+- A model without a known price gets an empty cost, never zero.
+- OpenAI's speech endpoint reports no tokens, so voice calls have a time but no cost.
 
-Real AI Provider Phase 1 supports `mock` and `openai` modes for creative
-planning, image analysis, and TTS voiceover generation. Mock mode remains the
-local default; OpenAI mode uses only server-side environment variables.
+There is no measured cost here yet, because no paid run has been made.
 
----
+## Run it
 
-## 🛠 Tech Stack
+You need Docker with Compose v2.
 
-| Layer        | Technology                                            |
-|--------------|-------------------------------------------------------|
-| Frontend     | Next.js 15, React, TypeScript, Tailwind CSS, Zustand  |
-| Backend      | FastAPI, Python 3.12, Pydantic v2, SQLAlchemy 2       |
-| Database     | PostgreSQL 16                                         |
-| Queue/Cache  | Celery + Redis                                        |
-| AI           | Provider-abstracted (Mock/OpenAI Phase 1)              |
-| Video        | FFmpeg renderer + AI video provider adapter           |
-| TTS          | Provider-abstracted (Mock/OpenAI Phase 1)              |
-| Storage      | S3-compatible (MinIO for local dev)                   |
-| Instagram    | Meta Graph API v21 — OAuth + Reels publishing         |
-| DevOps       | Docker Compose, GitHub Actions, Ruff, ESLint          |
-
----
-
-## 🚀 Local Setup
-
-### Prerequisites
-- Docker & Docker Compose v2
-- Node.js 20+
-- Python 3.12+
-- `make` (optional but recommended)
-
-### 1. Clone & Configure
 ```bash
-git clone https://github.com/your-org/ai-reel-studio.git
+git clone https://github.com/itzrahuldas/ai-reel-studio.git
 cd ai-reel-studio
 cp .env.example .env
-# Edit .env with your real credentials
+docker compose up --build -d
+docker compose exec api alembic upgrade head
 ```
 
-### 2. Start All Services
-```bash
-docker compose up --build
+| Page | Address |
+| --- | --- |
+| App | http://localhost:3000 |
+| API docs | http://localhost:8000/docs |
+
+Register with any email address, open **Create Reel**, write a prompt and start. If port 5432 or
+6379 is already in use on your computer, change `POSTGRES_HOST_PORT` or `REDIS_HOST_PORT` in `.env`.
+
+`docker compose down` stops everything. Add `-v` to delete the data too.
+
+To use OpenAI, put your key in `.env` as `AI_API_KEY`, set the provider variables from the table
+above to `openai`, and run `docker compose up -d` again. Set a spending limit in your OpenAI account
+first.
+
+## How it works
+
+```mermaid
+graph LR
+    Browser --> web[Next.js]
+    web --> api[FastAPI]
+    api --> redis[(Redis)]
+    api --> pg[(PostgreSQL)]
+    redis --> gen[Generation worker]
+    redis --> ren[Rendering worker]
+    redis --> pub[Publishing worker]
+    gen --> ai[OpenAI or mock]
+    ren --> ffmpeg[FFmpeg]
+    pub --> ig[Instagram or mock]
 ```
 
-Or using the helper scripts:
-```bash
-bash scripts/setup.sh   # first-time setup
-bash scripts/dev.sh     # start dev environment
-```
+- Each step is a Celery task on its own queue, so a slow render doesn't block a generation.
+- A retried job uses the plan's quota once, because the job ID is the key.
+- Scheduled reels are found by a scan that runs every minute.
+- Instagram tokens are encrypted before they are saved.
 
-### 3. Access
-| Service    | URL                         |
-|------------|-----------------------------|
-| Frontend   | http://localhost:3000       |
-| Backend    | http://localhost:8000       |
-| API Docs   | http://localhost:8000/docs  |
-| MinIO UI   | http://localhost:9001       |
+| Folder | Content |
+| --- | --- |
+| `apps/api` | FastAPI app, database models, migrations, AI providers, renderer, tests |
+| `apps/worker` | Celery tasks and the schedule |
+| `apps/web` | Next.js frontend |
+| `docs` | [Architecture](./docs/ARCHITECTURE.md), [API](./docs/API_REFERENCE.md), [database](./docs/DATABASE_SCHEMA.md), [deployment](./docs/DEPLOYMENT.md), [security](./docs/SECURITY.md), [changelog](./docs/CHANGELOG.md) |
 
----
+## Tests
 
-## 🔐 Environment Variables
+Results from 30 December 2026:
 
-See [`.env.example`](./.env.example) for all required variables. Key groups:
+| Command | Result |
+| --- | --- |
+| `cd apps/api && pytest` | 153 passed, 65% of the lines covered |
+| `cd apps/api && ruff check .` | All checks passed |
+| `cd apps/web && npm run lint && npm run typecheck && npm run build` | No warnings or errors |
 
-| Group       | Variables                                              |
-|-------------|--------------------------------------------------------|
-| Database    | `DATABASE_URL`                                         |
-| Cache       | `REDIS_URL`                                            |
-| AI          | `AI_PROVIDER`, `AI_API_KEY`, `AI_MODEL`, `IMAGE_ANALYSIS_PROVIDER` |
-| Video       | `VIDEO_PROVIDER`, `VIDEO_PROVIDER_API_KEY`             |
-| TTS         | `TTS_PROVIDER`, `TTS_MODEL`, `TTS_VOICE`               |
-| Storage     | `STORAGE_PROVIDER`, `S3_*` variables                   |
-| Instagram   | `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`  |
-| Security    | `SECRET_KEY`, `TOKEN_ENCRYPTION_KEY`                   |
-| Billing     | `STRIPE_MODE`, `STRIPE_SECRET_KEY`, `STRIPE_*_PRICE_ID` |
+The tests need PostgreSQL and the environment values in
+[`ci.yml`](./.github/workflows/ci.yml). They never call a paid service.
 
----
+## Known limits
 
-## Deployment Readiness
+- No rate limits, no content moderation and no private media links. The full list is in
+  [`docs/SECURITY.md`](./docs/SECURITY.md).
+- Files are stored in a local folder. `STORAGE_PROVIDER=s3` isn't built.
+- The video is made from your picture or from drawn scene cards, not by an AI video model.
 
-Production and staging deployment steps are maintained in
-[`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md). The current readiness report is
-[`docs/PRODUCTION_DEPLOYMENT_READINESS_REPORT.md`](./docs/PRODUCTION_DEPLOYMENT_READINESS_REPORT.md).
+## License
 
-The recommended runtime split is `web`, `api`, `worker-generation`,
-`worker-rendering`, `worker-publishing`, `celery-beat`, Postgres, Redis, and
-public HTTPS object storage for media assets.
-
-After deploying staging, run the smoke checks documented in
-[`docs/STAGING_SMOKE_TESTS.md`](./docs/STAGING_SMOKE_TESTS.md) or trigger the
-manual `Staging Smoke` GitHub Actions workflow.
-
-Staging setup artifacts are available in
-[`docs/STAGING_DEPLOYMENT_PLAN.md`](./docs/STAGING_DEPLOYMENT_PLAN.md),
-[`docs/STAGING_DEPLOYMENT_CHECKLIST.md`](./docs/STAGING_DEPLOYMENT_CHECKLIST.md),
-`.env.staging.example`, `docker-compose.staging.yml`, and
-`scripts/deploy_staging.sh`.
-
-For public HTTPS staging on a VPS/cloud VM with Caddy, use
-[`docs/PUBLIC_STAGING_DEPLOYMENT_RUNBOOK.md`](./docs/PUBLIC_STAGING_DEPLOYMENT_RUNBOOK.md)
-with `.env.public-staging.example`,
-`docker-compose.public-staging.yml`, and
-`deploy/Caddyfile.public-staging`.
-
-Meta App Review preparation docs are available in
-[`docs/meta-app-review/META_APP_REVIEW_PACKAGE.md`](./docs/meta-app-review/META_APP_REVIEW_PACKAGE.md).
-Final launch runbooks are available in
-[`docs/PRODUCTION_LAUNCH_CHECKLIST.md`](./docs/PRODUCTION_LAUNCH_CHECKLIST.md)
-and
-[`docs/STAGING_TO_PRODUCTION_PROMOTION_RUNBOOK.md`](./docs/STAGING_TO_PRODUCTION_PROMOTION_RUNBOOK.md).
-
----
-
-## 💻 Development Commands
-
-```bash
-# Frontend
-cd apps/web && npm run dev          # start Next.js dev server
-cd apps/web && npm run lint         # run ESLint
-cd apps/web && npm run typecheck    # run TypeScript check
-
-# Backend
-cd apps/api && ruff check .         # lint
-cd apps/api && ruff format .        # format
-cd apps/api && pytest               # run tests
-cd apps/api && pytest tests/unit/test_usage_service.py tests/unit/test_usage_enforcement.py --no-cov
-
-# Worker
-cd apps/worker && celery -A app.main worker --loglevel=info
-
-# Database migrations
-cd apps/api && alembic upgrade head
-cd apps/api && alembic revision --autogenerate -m "description"
-
-# Docker helpers
-docker compose up --build           # start everything
-docker compose down -v              # tear down
-docker compose logs -f api          # tail logs
-
-# Staging smoke checks
-SMOKE_API_BASE_URL=https://api-staging.example.com \
-SMOKE_FRONTEND_BASE_URL=https://app-staging.example.com \
-SMOKE_TEST_EMAIL=smoke@example.com \
-SMOKE_TEST_PASSWORD='replace-me' \
-python scripts/staging_smoke_test.py
-
-# Staging Docker Compose deployment
-cp .env.staging.example .env.staging
-bash scripts/deploy_staging.sh .env.staging
-bash scripts/run_staging_migrations.sh .env.staging
-```
-
----
-
-## 🏗 Architecture Overview
-
-```
-┌─────────────┐     HTTP/REST      ┌──────────────┐
-│  Next.js    │ ─────────────────► │   FastAPI    │
-│  Frontend   │ ◄───────────────── │   Backend    │
-└─────────────┘                    └──────┬───────┘
-                                          │ Celery tasks
-                                   ┌──────▼───────┐
-                                   │   Worker     │
-                                   │   (Celery)   │
-                                   └──────┬───────┘
-                        ┌─────────────────┼─────────────────┐
-                        ▼                 ▼                 ▼
-                  ┌──────────┐    ┌──────────────┐  ┌──────────────┐
-                  │ AI APIs  │    │ FFmpeg/Video │  │  Instagram   │
-                  │ (LLM/TTS)│    │   Renderer   │  │  Graph API   │
-                  └──────────┘    └──────────────┘  └──────────────┘
-                        │                 │                 │
-                        └────────────────►│◄────────────────┘
-                                   ┌──────▼───────┐
-                                   │  S3/Storage  │
-                                   │  PostgreSQL  │
-                                   │   Redis      │
-                                   └──────────────┘
-```
-
-See [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) for the full system diagram.
-
----
-
-## 🔒 Safety & Compliance Notes
-
-- **No Instagram password automation** — only official Meta Graph API OAuth
-- **No browser scraping or unofficial bots**
-- **Secrets managed via environment variables only** — never hardcoded
-- **Token encryption at rest** using `TOKEN_ENCRYPTION_KEY`
-- **Content moderation** step built into the AI pipeline
-- **Upload validation** enforced on all file inputs
-- **Audit logs** recorded for all publish attempts
-- **Rate limiting** applied at the API gateway level
-
----
-
-## 📊 Current Project Status
-
-| Phase | Description                    | Status        |
-|-------|--------------------------------|---------------|
-| 1     | Project Bootstrap & Docs       | ✅ Complete    |
-| 2     | Agent System                   | ✅ Complete    |
-| 3     | Frontend Implementation        | ✅ Skeleton    |
-| 4     | Backend Implementation         | ✅ Skeleton    |
-| 5     | AI Pipeline                    | ✅ Skeleton    |
-| 6     | Video Rendering                | ✅ Skeleton    |
-| 7     | Instagram Integration          | ✅ Skeleton    |
-| 8     | Worker Queue                   | ✅ Skeleton    |
-| 9     | DevOps                         | ✅ Complete    |
-| 10    | GitHub Workflow                | ✅ Complete    |
-| 11    | Quality Gate / Bootstrap Report| ✅ Complete    |
-
-> **Next step:** Add real AI provider credentials and run the full generation pipeline end-to-end.
-
----
-
-## 📁 Repository Structure
-
-```
-ai-reel-studio/
-├── .agents/          # AI agent personas & workflow definitions
-├── apps/
-│   ├── web/          # Next.js 15 frontend
-│   ├── api/          # FastAPI backend
-│   └── worker/       # Celery worker
-├── packages/
-│   ├── shared/       # Shared TypeScript types
-│   ├── ui/           # Shared UI components
-│   └── prompts/      # LLM prompt templates
-├── services/         # Service-level documentation
-├── docs/             # Architecture, specs, decisions
-├── infra/            # Docker, Terraform, CI configs
-├── scripts/          # Developer helper scripts
-└── .github/          # GitHub Actions & templates
-```
-
----
-
-## 🤝 Contributing
-
-See [`CONTRIBUTING.md`](./CONTRIBUTING.md).
-
-## 🔐 Security
-
-See [`SECURITY.md`](./SECURITY.md) for responsible disclosure.
-
-## 📄 License
-
-MIT — see [`LICENSE`](./LICENSE).
+MIT, see [`LICENSE`](./LICENSE). To contribute, see [`CONTRIBUTING.md`](./CONTRIBUTING.md).

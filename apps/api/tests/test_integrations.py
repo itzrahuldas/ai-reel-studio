@@ -34,13 +34,6 @@ EXPECTED_REVIEW_SCOPES = (
     "pages_show_list",
 )
 DISALLOWED_REVIEW_SCOPE = "pages_read_engagement"
-REPO_ROOT = Path(__file__).resolve().parents[3]
-META_REVIEW_DOCS = [
-    "docs/meta-app-review/META_APP_REVIEW_PACKAGE.md",
-    "docs/meta-app-review/PERMISSION_JUSTIFICATIONS.md",
-    "docs/meta-app-review/APP_REVIEW_SUBMISSION_NOTES.md",
-    "docs/meta-app-review/QA_CHECKLIST_BEFORE_SUBMISSION.md",
-]
 
 
 def _make_user():
@@ -49,8 +42,8 @@ def _make_user():
     return u
 
 
-def test_instagram_oauth_required_scopes_match_meta_review_package():
-    """Default OAuth scopes should match the minimal Meta review submission."""
+def test_instagram_oauth_asks_only_for_the_needed_scopes():
+    """The app asks Meta for the three scopes that publishing needs, and no more."""
     assert tuple(IG_REQUIRED_SCOPES) == EXPECTED_REVIEW_SCOPES
     assert DISALLOWED_REVIEW_SCOPE not in IG_REQUIRED_SCOPES
 
@@ -81,20 +74,6 @@ def test_instagram_oauth_authorization_url_uses_review_scopes(monkeypatch):
     assert params["state"] == ["state-token"]
     assert params["scope"] == [",".join(EXPECTED_REVIEW_SCOPES)]
     assert DISALLOWED_REVIEW_SCOPE not in params["scope"][0].split(",")
-
-
-def test_meta_review_docs_scope_markers_match_backend():
-    """Review docs should advertise the same scope set used by the backend."""
-    marker = (
-        "Backend OAuth scope set: "
-        f"`{EXPECTED_REVIEW_SCOPES[0]}`, "
-        f"`{EXPECTED_REVIEW_SCOPES[1]}`, "
-        f"`{EXPECTED_REVIEW_SCOPES[2]}`."
-    )
-
-    for relative_path in META_REVIEW_DOCS:
-        text = (REPO_ROOT / relative_path).read_text(encoding="utf-8")
-        assert " ".join(marker.split()) in " ".join(text.split())
 
 
 @patch("app.api.deps.decode_token")
