@@ -30,6 +30,7 @@ from app.models.models import (
 from app.schemas.schemas import CreateReelProjectRequest
 from app.services.ai.base import TTSProvider
 from app.services.ai.call_log import AICallRecord, start_call_log
+from app.services.render_service import get_media_asset_for_user
 from app.services.usage_service import consume_usage
 
 logger = structlog.get_logger(__name__)
@@ -86,6 +87,9 @@ async def create_reel_project(
     """
     workspace_id = await get_user_workspace_id(db, user_id, data.workspace_id)
     _raise_provider_setup_error()
+    if data.source_image_id:
+        # Raises 404 unless the user may see the picture
+        await get_media_asset_for_user(db, user_id, data.source_image_id)
 
     # ── 1. ReelProject ────────────────────────────────────────────────────────
     project = ReelProject(
