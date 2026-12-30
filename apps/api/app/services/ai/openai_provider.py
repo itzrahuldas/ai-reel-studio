@@ -25,7 +25,7 @@ from app.services.ai.schemas import (
 
 logger = structlog.get_logger(__name__)
 
-DEFAULT_AI_MODEL = "gpt-4.1-mini"
+DEFAULT_AI_MODEL = "gpt-6-luna"
 DEFAULT_TTS_MODEL = "gpt-4o-mini-tts"
 DEFAULT_TTS_VOICE = "coral"
 
@@ -76,6 +76,18 @@ def _json_schema_format(
     }
 
 
+def _reasoning() -> dict[str, object]:
+    effort = settings.AI_REASONING_EFFORT
+    return {"reasoning": {"effort": effort}} if effort else {}
+
+
+def _temperature() -> dict[str, object]:
+    """Return the temperature, which OpenAI rejects while a model is reasoning."""
+    if settings.AI_REASONING_EFFORT in {"", "none"}:
+        return {"temperature": settings.AI_GENERATION_TEMPERATURE}
+    return {}
+
+
 class _OpenAIBase:
     def __init__(self) -> None:
         api_key = _require_api_key()
@@ -123,7 +135,8 @@ class OpenAICreativePlannerProvider(_OpenAIBase, LLMProvider):
                             ),
                         },
                     ],
-                    temperature=settings.AI_GENERATION_TEMPERATURE,
+                    **_reasoning(),
+                    **_temperature(),
                     text_format=CreativePlan,
                 )
                 call.set_usage(getattr(response, "usage", None))
@@ -166,7 +179,8 @@ class OpenAICreativePlannerProvider(_OpenAIBase, LLMProvider):
                             ),
                         },
                     ],
-                    temperature=settings.AI_GENERATION_TEMPERATURE,
+                    **_reasoning(),
+                    **_temperature(),
                     text={"format": _json_schema_format(CreativePlan, "creative_plan")},
                 )
                 call.set_usage(getattr(response, "usage", None))
@@ -227,6 +241,7 @@ class OpenAIImageAnalysisProvider(_OpenAIBase, ImageAnalysisProvider):
                             ],
                         },
                     ],
+                    **_reasoning(),
                     text_format=ImageAnalysisResult,
                 )
                 call.set_usage(getattr(response, "usage", None))
@@ -270,6 +285,7 @@ class OpenAIImageAnalysisProvider(_OpenAIBase, ImageAnalysisProvider):
                             ],
                         },
                     ],
+                    **_reasoning(),
                     text={"format": _json_schema_format(ImageAnalysisResult, "image_analysis")},
                 )
                 call.set_usage(getattr(response, "usage", None))

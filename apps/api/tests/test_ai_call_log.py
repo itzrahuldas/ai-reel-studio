@@ -47,6 +47,7 @@ class FakeOpenAI:
     """Stands in for the OpenAI client: fixed answers, fixed token counts, no network."""
 
     fail_plan = False
+    requests: list[dict] = []
 
     def __init__(self, **_kwargs) -> None:
         self.responses = SimpleNamespace(parse=self._parse)
@@ -54,7 +55,8 @@ class FakeOpenAI:
             speech=SimpleNamespace(with_streaming_response=SimpleNamespace(create=self._speech))
         )
 
-    async def _parse(self, *, text_format, **_kwargs):
+    async def _parse(self, *, text_format, **kwargs):
+        self.requests.append(kwargs)
         await asyncio.sleep(0.03)
         if text_format is ImageAnalysisResult:
             return SimpleNamespace(
@@ -121,6 +123,7 @@ def openai_pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "LOCAL_STORAGE_PATH", str(tmp_path))
     monkeypatch.setattr(openai_provider, "AsyncOpenAI", FakeOpenAI)
     monkeypatch.setattr(FakeOpenAI, "fail_plan", False)
+    monkeypatch.setattr(FakeOpenAI, "requests", [])
 
     image = tmp_path / "source.jpg"
     image.write_bytes(b"jpg")
@@ -277,3 +280,30 @@ def test_the_api_returns_the_totals_of_a_reel_only_to_its_owner(openai_pipeline,
     assert usage["cost_usd"] == pytest.approx(2 * (0.0002 + 0.00061))
     assert usage["calls_without_cost"] == 2
     assert usage["duration_ms"] == sum(call["duration_ms"] for call in usage["calls"])
+
+
+def test_the_default_text_models_have_a_price():
+    fields = type(settings).model_fields
+    assert fields["AI_MODEL"].default in call_log.MODEL_PRICES
+    assert fields["IMAGE_ANALYSIS_MODEL"].default in call_log.MODEL_PRICES
+
+
+@pytest.mark.parametrize(
+    ("effort", "expected"),
+    [
+        ("none", {"reasoning": {"effort": "none"}, "temperature": 0.7}),
+        ("low", {"reasoning": {"effort": "low"}}),
+        ("", {"temperature": 0.7}),
+    ],
+)
+async def test_temperature_is_only_sent_when_reasoning_is_off(
+    openai_pipeline, monkeypatch, effort, expected
+):
+    monkeypatch.setattr(settings, "AI_REASONING_EFFORT", effort)
+    monkeypatch.setattr(settings, "AI_GENERATION_TEMPERATURE", 0.7)
+
+    await openai_pipeline.run()
+
+    plan_request = FakeOpenAI.requests[-1]
+    sent = {k: v for k, v in plan_request.items() if k in {"reasoning", "temperature"}}
+    assert sent == expected

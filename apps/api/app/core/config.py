@@ -64,9 +64,10 @@ class Settings(BaseSettings):
     # ── AI Providers ───────────────────────────────────────────────────────
     AI_PROVIDER: Literal["openai", "gemini", "anthropic", "mock"] = "mock"
     AI_API_KEY: str | None = None
-    AI_MODEL: str = "gpt-4.1-mini"
+    AI_MODEL: str = "gpt-6-luna"
+    AI_REASONING_EFFORT: str = "none"  # Leave empty for models without reasoning.
     IMAGE_ANALYSIS_PROVIDER: Literal["openai", "mock"] = "mock"
-    IMAGE_ANALYSIS_MODEL: str = "gpt-4.1-mini"
+    IMAGE_ANALYSIS_MODEL: str = "gpt-6-luna"
     TTS_PROVIDER: Literal["elevenlabs", "openai", "google", "mock"] = "mock"
     TTS_MODEL: str = "gpt-4o-mini-tts"
     TTS_VOICE: str = "coral"
