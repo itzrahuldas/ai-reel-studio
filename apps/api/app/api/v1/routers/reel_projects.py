@@ -13,6 +13,7 @@ from app.api.deps import CurrentUser, DbSession
 from app.models.models import MediaAsset
 from app.schemas.schemas import (
     AIProviderStatusResponse,
+    AIUsageResponse,
     CreatePublishJobRequest,
     CreatePublishJobResponse,
     CreateReelProjectRequest,
@@ -33,6 +34,7 @@ from app.services.editor_service import clone_reel_version, get_editor_data, upd
 from app.services.publish_service import create_publish_job, get_publish_jobs, retry_publish_job
 from app.services.reel_project import (
     create_reel_project,
+    get_project_ai_usage,
     get_project_jobs,
     get_project_with_version,
     get_projects,
@@ -170,6 +172,16 @@ async def get_jobs(
     """Return generation timeline / jobs for the project."""
     jobs = await get_project_jobs(db, current_user.id, project_id)
     return [GenerationJobResponse.model_validate(j) for j in jobs]
+
+
+@router.get("/{project_id}/ai-usage", response_model=AIUsageResponse)
+async def get_ai_usage(
+    project_id: uuid.UUID,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> Any:
+    """Return the AI calls of a reel with their tokens, cost and time, and the totals."""
+    return await get_project_ai_usage(db, current_user.id, project_id)
 
 
 @router.post("/{project_id}/render", status_code=201, response_model=CreateRenderJobResponse)

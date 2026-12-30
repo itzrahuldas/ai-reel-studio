@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from app.core.config import settings
 from app.services.ai.base import ImageAnalysisProvider, LLMProvider, TTSProvider, TTSResult
+from app.services.ai.call_log import track_ai_call
 from app.services.ai.schemas import (
     AIProviderConfigurationError,
     AIProviderRuntimeError,
@@ -109,21 +110,23 @@ class OpenAICreativePlannerProvider(_OpenAIBase, LLMProvider):
             "brand_inputs": data.brand_inputs,
         }
         try:
-            response = await self.client.responses.parse(
-                model=model,
-                input=[
-                    {"role": "system", "content": system_prompt},
-                    {
-                        "role": "user",
-                        "content": (
-                            "Create an Instagram Reels creative plan from this JSON input:\n"
-                            f"{json.dumps(user_payload, ensure_ascii=False)}"
-                        ),
-                    },
-                ],
-                temperature=settings.AI_GENERATION_TEMPERATURE,
-                text_format=CreativePlan,
-            )
+            with track_ai_call("creative_plan", "openai", model) as call:
+                response = await self.client.responses.parse(
+                    model=model,
+                    input=[
+                        {"role": "system", "content": system_prompt},
+                        {
+                            "role": "user",
+                            "content": (
+                                "Create an Instagram Reels creative plan from this JSON input:\n"
+                                f"{json.dumps(user_payload, ensure_ascii=False)}"
+                            ),
+                        },
+                    ],
+                    temperature=settings.AI_GENERATION_TEMPERATURE,
+                    text_format=CreativePlan,
+                )
+                call.set_usage(getattr(response, "usage", None))
             parsed = getattr(response, "output_parsed", None)
             if parsed is None:
                 output_text = getattr(response, "output_text", "")
@@ -150,21 +153,23 @@ class OpenAICreativePlannerProvider(_OpenAIBase, LLMProvider):
         user_payload: dict[str, object],
     ) -> CreativePlan:
         try:
-            response = await self.client.responses.create(
-                model=model,
-                input=[
-                    {"role": "system", "content": system_prompt},
-                    {
-                        "role": "user",
-                        "content": (
-                            "Return JSON matching the CreativePlan schema for this input:\n"
-                            f"{json.dumps(user_payload, ensure_ascii=False)}"
-                        ),
-                    },
-                ],
-                temperature=settings.AI_GENERATION_TEMPERATURE,
-                text={"format": _json_schema_format(CreativePlan, "creative_plan")},
-            )
+            with track_ai_call("creative_plan", "openai", model) as call:
+                response = await self.client.responses.create(
+                    model=model,
+                    input=[
+                        {"role": "system", "content": system_prompt},
+                        {
+                            "role": "user",
+                            "content": (
+                                "Return JSON matching the CreativePlan schema for this input:\n"
+                                f"{json.dumps(user_payload, ensure_ascii=False)}"
+                            ),
+                        },
+                    ],
+                    temperature=settings.AI_GENERATION_TEMPERATURE,
+                    text={"format": _json_schema_format(CreativePlan, "creative_plan")},
+                )
+                call.set_usage(getattr(response, "usage", None))
             return CreativePlan.model_validate_json(response.output_text)
         except Exception as exc:
             logger.warning(
@@ -201,28 +206,30 @@ class OpenAIImageAnalysisProvider(_OpenAIBase, ImageAnalysisProvider):
         prompt_template = _load_prompt_template("image_analysis.md")
         image_url = self._as_image_url(image_path_or_url)
         try:
-            response = await self.client.responses.parse(
-                model=model,
-                input=[
-                    {
-                        "role": "system",
-                        "content": prompt_template or "Analyze this image for safe Reel planning.",
-                    },
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "input_text",
-                                "text": (
-                                    "Return structured image analysis for Instagram Reel planning."
-                                ),
-                            },
-                            {"type": "input_image", "image_url": image_url, "detail": "low"},
-                        ],
-                    },
-                ],
-                text_format=ImageAnalysisResult,
-            )
+            with track_ai_call("image_analysis", "openai", model) as call:
+                response = await self.client.responses.parse(
+                    model=model,
+                    input=[
+                        {
+                            "role": "system",
+                            "content": prompt_template or "Analyze this image for safe Reel planning.",
+                        },
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "input_text",
+                                    "text": (
+                                        "Return structured image analysis for Instagram Reel planning."
+                                    ),
+                                },
+                                {"type": "input_image", "image_url": image_url, "detail": "low"},
+                            ],
+                        },
+                    ],
+                    text_format=ImageAnalysisResult,
+                )
+                call.set_usage(getattr(response, "usage", None))
             parsed = getattr(response, "output_parsed", None)
             if parsed is None:
                 parsed = ImageAnalysisResult.model_validate_json(response.output_text)
@@ -244,26 +251,28 @@ class OpenAIImageAnalysisProvider(_OpenAIBase, ImageAnalysisProvider):
         image_url: str,
     ) -> ImageAnalysisResult:
         try:
-            response = await self.client.responses.create(
-                model=model,
-                input=[
-                    {
-                        "role": "system",
-                        "content": prompt_template or "Analyze this image for safe Reel planning.",
-                    },
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "input_text",
-                                "text": "Return structured image analysis JSON.",
-                            },
-                            {"type": "input_image", "image_url": image_url, "detail": "low"},
-                        ],
-                    },
-                ],
-                text={"format": _json_schema_format(ImageAnalysisResult, "image_analysis")},
-            )
+            with track_ai_call("image_analysis", "openai", model) as call:
+                response = await self.client.responses.create(
+                    model=model,
+                    input=[
+                        {
+                            "role": "system",
+                            "content": prompt_template or "Analyze this image for safe Reel planning.",
+                        },
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "input_text",
+                                    "text": "Return structured image analysis JSON.",
+                                },
+                                {"type": "input_image", "image_url": image_url, "detail": "low"},
+                            ],
+                        },
+                    ],
+                    text={"format": _json_schema_format(ImageAnalysisResult, "image_analysis")},
+                )
+                call.set_usage(getattr(response, "usage", None))
             return ImageAnalysisResult.model_validate_json(response.output_text)
         except Exception as exc:
             logger.warning(
@@ -314,13 +323,15 @@ class OpenAITTSProvider(_OpenAIBase, TTSProvider):
         path = Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            async with self.client.audio.speech.with_streaming_response.create(
-                model=model,
-                voice=selected_voice,
-                input=text,
-                instructions="Speak clearly for a short Instagram Reel voiceover.",
-            ) as response:
-                await response.stream_to_file(path)
+            # This endpoint streams audio without token counts, so tokens and cost stay unknown.
+            with track_ai_call("voiceover", "openai", model):
+                async with self.client.audio.speech.with_streaming_response.create(
+                    model=model,
+                    voice=selected_voice,
+                    input=text,
+                    instructions="Speak clearly for a short Instagram Reel voiceover.",
+                ) as response:
+                    await response.stream_to_file(path)
             return TTSVoiceoverResult(
                 audio_path=str(path),
                 duration_seconds=max(1.0, len(text.split()) / 2.5),

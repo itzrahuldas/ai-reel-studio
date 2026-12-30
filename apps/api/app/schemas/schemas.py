@@ -249,6 +249,33 @@ class GenerationJobResponse(OrmBaseModel):
     updated_at: datetime
 
 
+# ── AI usage ──────────────────────────────────────────────────────────────────
+
+class AICallResponse(OrmBaseModel):
+    operation: str
+    provider: str
+    model: str
+    started_at: datetime
+    duration_ms: int
+    input_tokens: int | None
+    cached_input_tokens: int | None
+    output_tokens: int | None
+    cost_usd: float | None
+    succeeded: bool
+    error_type: str | None
+
+
+class AIUsageResponse(BaseModel):
+    """Totals of a reel. cost_usd leaves out the calls counted in calls_without_cost."""
+
+    calls: list[AICallResponse]
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+    calls_without_cost: int
+    duration_ms: int
+
+
 # ── Render Jobs ───────────────────────────────────────────────────────────────
 
 class RenderJobResponse(OrmBaseModel):

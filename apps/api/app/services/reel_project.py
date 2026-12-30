@@ -3,6 +3,7 @@ Reel project service — create, list, retrieve, and enqueue mock generation.
 """
 
 import uuid
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.models import (
+    AICall,
     AuditLog,
     GenerationJob,
     JobStatus,
@@ -27,6 +29,7 @@ from app.models.models import (
 )
 from app.schemas.schemas import CreateReelProjectRequest
 from app.services.ai.base import TTSProvider
+from app.services.ai.call_log import AICallRecord, start_call_log
 from app.services.usage_service import consume_usage
 
 logger = structlog.get_logger(__name__)
@@ -249,6 +252,17 @@ async def _generate_voiceover_asset(
     return asset, result.duration_seconds
 
 
+def _save_ai_calls(
+    db: AsyncSession,
+    calls: list[AICallRecord],
+    project_id: uuid.UUID,
+    job_id: uuid.UUID,
+) -> None:
+    """Add one row per AI call. The caller commits."""
+    for call in calls:
+        db.add(AICall(project_id=project_id, job_id=job_id, **asdict(call)))
+
+
 async def _run_provider_pipeline_inline(
     project_id: uuid.UUID,
     version_id: uuid.UUID,
@@ -279,6 +293,7 @@ async def _run_provider_pipeline_with_db(
     )
 
     bundle = None
+    ai_calls = start_call_log()
     try:
         job = await db.get(GenerationJob, job_id)
         project = await db.get(ReelProject, project_id)
@@ -415,6 +430,7 @@ async def _run_provider_pipeline_with_db(
             },
         )
         db.add(audit)
+        _save_ai_calls(db, ai_calls, project_id, job_id)
         await db.commit()
 
         logger.info(
@@ -466,6 +482,9 @@ async def _run_provider_pipeline_with_db(
                     "provider_error": safe_error,
                     "provider_error_code": error_code,
                 }
+            # The calls were made before the failure and may have cost money, so keep them.
+            if job and project:
+                _save_ai_calls(db, ai_calls, project_id, job_id)
             await db.commit()
         except Exception:
             logger.exception("provider_pipeline_cleanup_error", job_id=str(job_id))
@@ -790,6 +809,25 @@ async def get_reel_version_media_assets(
         "rendered_video": rendered_video,
         "thumbnail": thumbnail,
         "voiceover_audio": voiceover_audio,
+    }
+
+
+async def get_project_ai_usage(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    project_id: uuid.UUID,
+) -> dict[str, Any]:
+    """Return every AI call made for a reel, over all its versions, and their totals."""
+    await get_project_by_id(db, user_id, project_id)  # Auth check
+    stmt = select(AICall).where(AICall.project_id == project_id).order_by(AICall.started_at)
+    calls = list((await db.execute(stmt)).scalars().all())
+    return {
+        "calls": calls,
+        "input_tokens": sum(call.input_tokens or 0 for call in calls),
+        "output_tokens": sum(call.output_tokens or 0 for call in calls),
+        "cost_usd": sum(call.cost_usd or 0 for call in calls),
+        "calls_without_cost": sum(call.cost_usd is None for call in calls),
+        "duration_ms": sum(call.duration_ms for call in calls),
     }
 
 

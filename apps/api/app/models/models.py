@@ -6,6 +6,7 @@ and status enums.
 
 import enum
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -16,6 +17,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     func,
@@ -357,6 +359,28 @@ class GenerationJob(TimestampMixin, Base):
 
     # Relationships
     project: Mapped["ReelProject"] = relationship(back_populates="generation_jobs")
+
+
+class AICall(Base):
+    """One call to an AI provider, with its model, tokens, cost and time."""
+
+    __tablename__ = "ai_calls"
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    project_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), ForeignKey("reel_projects.id"), nullable=False, index=True)
+    job_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), ForeignKey("generation_jobs.id"), nullable=False)
+    operation: Mapped[str] = mapped_column(String(50), nullable=False)
+    provider: Mapped[str] = mapped_column(String(50), nullable=False)
+    model: Mapped[str] = mapped_column(String(100), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Empty when the provider doesn't report tokens or the price isn't known.
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    cached_input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 8))
+    succeeded: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    error_type: Mapped[str | None] = mapped_column(String(100))
 
 
 class RenderJob(TimestampMixin, Base):

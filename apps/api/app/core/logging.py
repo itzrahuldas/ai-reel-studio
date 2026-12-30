@@ -31,12 +31,16 @@ REDACTED_KEYS = frozenset(
 REDACTED_KEY_FRAGMENTS = frozenset(
     {"password", "token", "secret", "api_key", "authorization"}
 )
+# Numbers of AI tokens, not credentials. They stay readable only while the value is a number.
+TOKEN_COUNT_KEYS = frozenset({"input_tokens", "cached_input_tokens", "output_tokens"})
 
 
 def redact_sensitive_fields(_logger: object, _method: str, event_dict: EventDict) -> EventDict:
     """Structlog processor that redacts known sensitive field names."""
     for key in list(event_dict.keys()):
         normalized_key = key.lower().replace("-", "_")
+        if normalized_key in TOKEN_COUNT_KEYS and isinstance(event_dict[key], int | None):
+            continue
         if normalized_key in REDACTED_KEYS or any(
             fragment in normalized_key for fragment in REDACTED_KEY_FRAGMENTS
         ):

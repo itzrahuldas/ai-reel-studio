@@ -23,6 +23,7 @@ from app.services.ai.base import (
     VideoGenerationProvider,
     VideoGenerationResult,
 )
+from app.services.ai.call_log import track_ai_call
 from app.services.ai.schemas import ReelPlanInput, align_subtitle_lines
 
 
@@ -30,7 +31,8 @@ class MockImageAnalysisProvider(ImageAnalysisProvider):
     """Returns fixture image analysis data instantly."""
 
     async def analyze_image(self, image_path_or_url: str | None) -> ImageAnalysisResult:
-        await asyncio.sleep(0.1)  # Simulate latency
+        with track_ai_call("image_analysis", "mock", "mock"):
+            await asyncio.sleep(0.1)  # Simulate latency
         suffix = f" Reference: {Path(image_path_or_url).name}." if image_path_or_url else ""
         return ImageAnalysisResult(
             description=(
@@ -64,7 +66,8 @@ class MockLLMProvider(LLMProvider):
     """Returns fixture creative plan data instantly."""
 
     async def generate_reel_plan(self, data: ReelPlanInput) -> CreativePlan:
-        await asyncio.sleep(0.2)  # Simulate latency
+        with track_ai_call("creative_plan", "mock", "mock"):
+            await asyncio.sleep(0.2)  # Simulate latency
         duration = max(10, data.duration_seconds)
         tone = data.tone or "professional"
         cta = data.cta_text or "Follow for more"
@@ -245,7 +248,8 @@ class MockTTSProvider(TTSProvider):
         voice: str | None,
         output_path: str,
     ) -> TTSVoiceoverResult:
-        result = await self.synthesize(text=text, voice_id=voice)
+        with track_ai_call("voiceover", "mock", "mock"):
+            result = await self.synthesize(text=text, voice_id=voice)
         Path(output_path).write_bytes(result.audio_bytes)
         return TTSVoiceoverResult(
             audio_path=output_path,
