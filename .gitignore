@@ -57,4 +57,4 @@ apps/api/local_storage/
 *.sqlite3
 postgres_data/
 redis_data/
-minio_data/
+celerybeat-schedule*
