@@ -19,8 +19,8 @@ os.environ["DEBUG"] = "false"
 os.environ.setdefault("SECRET_KEY", "test-secret-key-for-integrations-000")
 os.environ.setdefault("TOKEN_ENCRYPTION_KEY", "x" * 64)
 
-from app.integrations.instagram.oauth import IG_REQUIRED_SCOPES, InstagramOAuth
-from app.main import app
+from app.integrations.instagram.oauth import IG_REQUIRED_SCOPES, InstagramOAuth  # noqa: E402
+from app.main import app  # noqa: E402
 
 client = TestClient(app)
 

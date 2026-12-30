@@ -37,6 +37,14 @@ from app.services.usage_service import consume_usage
 logger = structlog.get_logger(__name__)
 
 ERROR_MESSAGE_MAX_CHARS = 1000
+# Render metadata that is safe to return in the API. Never add local filesystem paths.
+_SAFE_METADATA_KEYS = {
+    "visual_source", "mock_visual_theme", "mock_visual_scene_count",
+    "generated_scene_count", "scene_count", "multi_scene",
+    "has_audio", "has_subtitles", "renderer",
+    "duration_seconds", "width", "height", "fps",
+    "render_time_seconds", "provider",
+}
 
 
 def _safe_error_message(exc: Exception, max_length: int = ERROR_MESSAGE_MAX_CHARS) -> str:
@@ -94,14 +102,6 @@ def build_media_asset_response(asset: MediaAsset) -> dict:
     safe_key = _safe_storage_key(asset.s3_key)
     url = build_media_url(asset)
     metadata = asset.metadata_ if isinstance(asset.metadata_, dict) else {}
-    # Expose safe render metadata fields only — never expose local filesystem paths
-    _SAFE_METADATA_KEYS = {
-        "visual_source", "mock_visual_theme", "mock_visual_scene_count",
-        "generated_scene_count", "scene_count", "multi_scene",
-        "has_audio", "has_subtitles", "renderer",
-        "duration_seconds", "width", "height", "fps",
-        "render_time_seconds", "provider",
-    }
     safe_metadata = {k: v for k, v in metadata.items() if k in _SAFE_METADATA_KEYS}
     return {
         "id": str(asset.id),

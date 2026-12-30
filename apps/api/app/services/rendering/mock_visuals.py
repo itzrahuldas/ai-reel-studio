@@ -16,7 +16,6 @@ Requirements: Pillow (already available via Docker image).
 from __future__ import annotations
 
 import hashlib
-import math
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -26,7 +25,7 @@ from typing import TYPE_CHECKING
 import structlog
 
 if TYPE_CHECKING:
-    pass
+    from PIL import Image, ImageDraw, ImageFont
 
 logger = structlog.get_logger(__name__)
 
@@ -238,8 +237,9 @@ def _build_gradient_image(
     theme: ThemeSpec,
     width: int = WIDTH,
     height: int = HEIGHT,
-) -> "PILImage":  # type: ignore[name-defined]
-    from PIL import Image as PILImage, ImageDraw as PILImageDraw
+) -> Image.Image:
+    from PIL import Image as PILImage
+    from PIL import ImageDraw as PILImageDraw
 
     img = PILImage.new("RGB", (width, height))
     draw = PILImageDraw.Draw(img)
@@ -253,7 +253,7 @@ def _build_gradient_image(
 
 
 def _draw_accent_shapes(
-    draw: "ImageDraw",  # type: ignore[name-defined]
+    draw: ImageDraw.ImageDraw,
     theme: ThemeSpec,
     scene_idx: int,
     prompt: str,
@@ -295,7 +295,7 @@ def _draw_accent_shapes(
     draw.line([(bx2, by2), (bx2, by2 - bracket_len)], fill=(*accent, 200), width=4)
 
 
-def _get_font(size: int) -> "ImageFont":  # type: ignore[name-defined]
+def _get_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     """Return an ImageFont, falling back gracefully if custom fonts not available."""
     from PIL import ImageFont
 
@@ -308,7 +308,7 @@ def _get_font(size: int) -> "ImageFont":  # type: ignore[name-defined]
     ]:
         try:
             return ImageFont.truetype(font_path, size)
-        except (OSError, IOError):
+        except OSError:
             pass
     # Built-in default (no crash, smaller size)
     return ImageFont.load_default()
@@ -332,11 +332,11 @@ def _wrap_text(text: str, max_chars_per_line: int) -> list[str]:
 
 
 def _draw_text_block(
-    draw: "ImageDraw",  # type: ignore[name-defined]
+    draw: ImageDraw.ImageDraw,
     text: str,
     x: int,
     y: int,
-    font: "ImageFont",  # type: ignore[name-defined]
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
     fill: tuple[int, int, int],
     max_chars: int = 28,
 ) -> int:
@@ -373,7 +373,7 @@ def generate_scene_image(
     Returns the output_path on success.
     Does NOT expose any local filesystem path in API responses.
     """
-    from PIL import Image, ImageDraw
+    from PIL import ImageDraw
 
     if theme is None:
         theme = detect_theme(prompt)
