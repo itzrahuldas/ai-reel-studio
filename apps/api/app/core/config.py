@@ -3,11 +3,12 @@ Application configuration — loaded from environment variables.
 Uses pydantic-settings for type-safe config management.
 """
 
+import json
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -31,13 +32,17 @@ class Settings(BaseSettings):
 
     # ── CORS ───────────────────────────────────────────────────────────────
     FRONTEND_URL: str = "http://localhost:3000"
-    ALLOWED_ORIGINS: list[str] = ["http://localhost:3000"]
+    # NoDecode: without it, pydantic-settings accepts only JSON here and the validator never runs.
+    ALLOWED_ORIGINS: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
 
     @field_validator("ALLOWED_ORIGINS", mode="before")
     @classmethod
     def parse_allowed_origins(cls, v: str | list) -> list[str]:
+        """Accept a JSON list or addresses separated by commas."""
         if isinstance(v, str):
-            return [origin.strip() for origin in v.split(",")]
+            if v.strip().startswith("["):
+                return json.loads(v)
+            return [origin.strip() for origin in v.split(",") if origin.strip()]
         return v
 
     # ── Database ───────────────────────────────────────────────────────────
