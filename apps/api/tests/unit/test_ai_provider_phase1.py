@@ -345,3 +345,14 @@ class _ImmediateImageAnalysis:
 class _FailingPlanner:
     async def generate_reel_plan(self, _data):
         raise RuntimeError("bad provider sk-test-secret")
+
+
+@pytest.mark.parametrize("filename", ["reel_planner.md", "image_analysis.md"])
+def test_prompts_ship_inside_the_app_package(filename):
+    """The Docker images copy only the app package, so a prompt outside it is lost there."""
+    import app
+    from app.services.ai import openai_provider
+
+    package = Path(app.__file__).resolve().parent
+    assert openai_provider.PROMPTS_DIR.is_relative_to(package)
+    assert "Return JSON only" in openai_provider._load_prompt_template(filename)

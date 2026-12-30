@@ -28,6 +28,7 @@ logger = structlog.get_logger(__name__)
 DEFAULT_AI_MODEL = "gpt-6-luna"
 DEFAULT_TTS_MODEL = "gpt-4o-mini-tts"
 DEFAULT_TTS_VOICE = "coral"
+PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 
 
 def sanitize_provider_error(exc: Exception) -> str:
@@ -57,11 +58,7 @@ def _require_api_key() -> str:
 
 
 def _load_prompt_template(filename: str) -> str:
-    repo_root = Path(__file__).resolve().parents[5]
-    prompt_path = repo_root / "packages" / "prompts" / filename
-    if not prompt_path.exists():
-        return ""
-    return prompt_path.read_text(encoding="utf-8")
+    return (PROMPTS_DIR / filename).read_text(encoding="utf-8")
 
 
 def _json_schema_format(
@@ -107,11 +104,7 @@ class OpenAICreativePlannerProvider(_OpenAIBase, LLMProvider):
 
     async def generate_reel_plan(self, data: ReelPlanInput) -> CreativePlan:
         model = self._model(settings.AI_MODEL, DEFAULT_AI_MODEL)
-        prompt_template = _load_prompt_template("reel_planner.md")
-        system_prompt = (
-            prompt_template
-            or "You are an expert Instagram Reel producer. Return JSON only."
-        )
+        system_prompt = _load_prompt_template("reel_planner.md")
         user_payload = {
             "prompt": data.prompt,
             "image_analysis": data.image_analysis.model_dump(mode="json"),
@@ -226,7 +219,7 @@ class OpenAIImageAnalysisProvider(_OpenAIBase, ImageAnalysisProvider):
                     input=[
                         {
                             "role": "system",
-                            "content": prompt_template or "Analyze this image for safe Reel planning.",
+                            "content": prompt_template,
                         },
                         {
                             "role": "user",
@@ -272,7 +265,7 @@ class OpenAIImageAnalysisProvider(_OpenAIBase, ImageAnalysisProvider):
                     input=[
                         {
                             "role": "system",
-                            "content": prompt_template or "Analyze this image for safe Reel planning.",
+                            "content": prompt_template,
                         },
                         {
                             "role": "user",
