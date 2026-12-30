@@ -21,7 +21,7 @@ export default function LandingPage() {
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link href="/dashboard/create" className="btn-primary text-lg px-8 py-3">
-              Create Your Reel ?
+              Create Your Reel →
             </Link>
             <Link href="/login" className="btn-secondary text-lg px-8 py-3">
               Sign In
@@ -33,9 +33,9 @@ export default function LandingPage() {
       {/* Features */}
       <section className="max-w-6xl mx-auto px-6 py-20 grid md:grid-cols-3 gap-8">
         {[
-          { icon: "??", title: "AI Script & Storyboard", desc: "LLM generates hook, scene-by-scene script, and visual directions tailored to your brand." },
-          { icon: "???", title: "Voiceover & Subtitles", desc: "AI text-to-speech produces natural voiceovers with timed subtitle lines automatically." },
-          { icon: "??", title: "Publish to Instagram", desc: "Approve your reel and publish directly to Instagram Reels via the official Meta Graph API." },
+          { icon: "📝", title: "AI Script & Storyboard", desc: "LLM generates hook, scene-by-scene script, and visual directions tailored to your brand." },
+          { icon: "🎙️", title: "Voiceover & Subtitles", desc: "AI text-to-speech produces natural voiceovers with timed subtitle lines automatically." },
+          { icon: "🚀", title: "Publish to Instagram", desc: "Approve your reel and publish directly to Instagram Reels via the official Meta Graph API." },
         ].map((f) => (
           <div key={f.title} className="card hover:border-violet-700/50 transition-colors">
             <div className="text-4xl mb-4">{f.icon}</div>
