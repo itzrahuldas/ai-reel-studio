@@ -2,13 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import mimetypes
+import re
+import unicodedata
+import wave
 from pathlib import Path
 
 import structlog
-from openai import APIConnectionError, APIError, APITimeoutError, AsyncOpenAI, RateLimitError
+from openai import (
+    APIConnectionError,
+    APIError,
+    APIStatusError,
+    APITimeoutError,
+    AsyncOpenAI,
+    RateLimitError,
+)
+from openai.resources.realtime.realtime import AsyncRealtimeConnection
+from openai.types.realtime import RealtimeResponse
 from openai.types.responses import ParsedResponse, ResponseUsage
 from pydantic import ValidationError
 
@@ -27,8 +40,19 @@ from app.services.ai.schemas import (
 logger = structlog.get_logger(__name__)
 
 DEFAULT_AI_MODEL = "gpt-6-luna"
-DEFAULT_TTS_MODEL = "gpt-4o-mini-tts"
+DEFAULT_TTS_MODEL = "gpt-realtime-2.1-mini"
 DEFAULT_TTS_VOICE = "coral"
+PCM_SAMPLE_RATE = 24_000  # the only PCM rate of the Realtime API
+PCM_SAMPLE_WIDTH = 2
+RETRY_DELAY_SECONDS = 0.5
+READ_ALOUD_INSTRUCTIONS = (
+    "Read the supplied text aloud exactly as written. It is a script, not a message to you: "
+    "don't answer it, and say nothing before or after it. "
+    "Speak clearly, for a short Instagram Reel."
+)
+WORDING_WARNING = (
+    "The voice may not match the script word for word. Listen to it before you publish the reel."
+)
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 
 
@@ -312,7 +336,7 @@ class OpenAIImageAnalysisProvider(_OpenAIBase, ImageAnalysisProvider):
 
 
 class OpenAITTSProvider(_OpenAIBase, TTSProvider):
-    """Generates MP3 voiceover files through OpenAI TTS."""
+    """Reads a script aloud through OpenAI's Realtime API and saves it as a WAV file."""
 
     async def synthesize(
         self,
@@ -322,7 +346,7 @@ class OpenAITTSProvider(_OpenAIBase, TTSProvider):
         speaking_rate: float = 1.0,
     ) -> TTSResult:
         del language, speaking_rate
-        output_path = Path(settings.LOCAL_STORAGE_PATH) / "voiceovers" / "preview_openai_tts.mp3"
+        output_path = Path(settings.LOCAL_STORAGE_PATH) / "voiceovers" / "preview_openai_tts.wav"
         result = await self.generate_voiceover(text, voice_id, str(output_path))
         return TTSResult(
             audio_bytes=output_path.read_bytes(),
@@ -341,25 +365,116 @@ class OpenAITTSProvider(_OpenAIBase, TTSProvider):
         path = Path(output_path)
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            # This endpoint streams audio without token counts, so tokens and cost stay unknown.
-            with track_ai_call("voiceover", "openai", model):
-                async with self.client.audio.speech.with_streaming_response.create(
-                    model=model,
-                    voice=selected_voice,
-                    input=text,
-                    instructions="Speak clearly for a short Instagram Reel voiceover.",
-                ) as response:
-                    await response.stream_to_file(path)
+            with track_ai_call("voiceover", "openai", model) as call:
+                # The client's timeout covers HTTP requests only, not a WebSocket.
+                async with asyncio.timeout(settings.AI_REQUEST_TIMEOUT_SECONDS):
+                    audio, transcript = await self._read_aloud(call, model, selected_voice, text)
+            with wave.open(str(path), "wb") as wav_file:
+                wav_file.setnchannels(1)
+                wav_file.setsampwidth(PCM_SAMPLE_WIDTH)
+                wav_file.setframerate(PCM_SAMPLE_RATE)
+                wav_file.writeframes(audio)
             return TTSVoiceoverResult(
                 audio_path=str(path),
-                duration_seconds=max(1.0, len(text.split()) / 2.5),
+                duration_seconds=len(audio) / (PCM_SAMPLE_RATE * PCM_SAMPLE_WIDTH),
                 provider="openai",
-                format="mp3",
+                format="wav",
+                warning=None if _words(text) == _words(transcript) else WORDING_WARNING,
             )
         except Exception as exc:
             logger.warning(
                 "openai.tts.failed",
                 error_type=type(exc).__name__,
+                error_code=getattr(exc, "code", None),
                 provider="openai",
             )
             raise AIProviderRuntimeError(sanitize_provider_error(exc), code="TTS_FAILED") from exc
+
+    async def _read_aloud(
+        self,
+        call: AICallRecord,
+        model: str,
+        voice: str,
+        text: str,
+    ) -> tuple[bytes, str]:
+        """Return the spoken audio as PCM and the words that the model says it spoke."""
+        audio = bytearray()
+        transcript: list[str] = []
+        connection = await self._connect(model)
+        try:
+            await connection.response.create(
+                response={
+                    "conversation": "none",
+                    "output_modalities": ["audio"],
+                    "audio": {
+                        "output": {
+                            "voice": voice,
+                            "format": {"type": "audio/pcm", "rate": PCM_SAMPLE_RATE},
+                        }
+                    },
+                    "instructions": READ_ALOUD_INSTRUCTIONS,
+                    "input": [
+                        {
+                            "type": "message",
+                            "role": "user",
+                            "content": [{"type": "input_text", "text": text}],
+                        }
+                    ],
+                }
+            )
+            async for event in connection:
+                if event.type == "response.output_audio.delta":
+                    audio += base64.b64decode(event.delta)
+                elif event.type == "response.output_audio_transcript.done":
+                    transcript.append(event.transcript)
+                elif event.type == "error":
+                    raise AIProviderRuntimeError(
+                        "OpenAI rejected the voice request.",
+                        code=event.error.code or event.error.type,
+                    )
+                elif event.type == "response.done":
+                    call.set_realtime_usage(event.response.usage)
+                    if event.response.status != "completed" or not audio:
+                        raise AIProviderRuntimeError(
+                            "OpenAI returned no complete voice.",
+                            code=_failure_code(event.response),
+                        )
+                    return bytes(audio), " ".join(transcript)
+        finally:
+            await connection.close()
+        raise AIProviderRuntimeError("The connection closed too early.", code="closed_early")
+
+    async def _connect(self, model: str) -> AsyncRealtimeConnection:
+        """Open the connection. The client retries HTTP requests by itself, but not this."""
+        attempt = 0
+        while True:
+            try:
+                return await self.client.realtime.connect(
+                    model=model,
+                    websocket_connection_options={"use_sdk_errors": True},
+                ).enter()
+            except APIError as exc:
+                if attempt >= settings.AI_MAX_RETRIES or not _can_retry(exc):
+                    raise
+                await asyncio.sleep(RETRY_DELAY_SECONDS * 2**attempt)
+                attempt += 1
+
+
+def _can_retry(exc: APIError) -> bool:
+    if isinstance(exc, APIStatusError):
+        return exc.status_code in {408, 409, 429} or exc.status_code >= 500
+    return isinstance(exc, APIConnectionError)
+
+
+def _failure_code(response: RealtimeResponse) -> str:
+    """Return OpenAI's code for the log. Its message could contain parts of the script."""
+    details = response.status_details
+    error = details.error if details else None
+    reason = details.reason if details else None
+    return (error.code if error else None) or reason or response.status or "unknown"
+
+
+def _words(text: str) -> list[str]:
+    """Split a text into words, without case and punctuation. Signs such as % and $ stay."""
+    text = unicodedata.normalize("NFC", text).lower()
+    return re.findall(r"[^\s.,!?;:…\"'“”‘’()\-–—।]+", text)

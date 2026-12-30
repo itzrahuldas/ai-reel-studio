@@ -59,7 +59,7 @@ be a public HTTPS address.
 | Service | Settings | Also needed |
 | --- | --- | --- |
 | OpenAI text and images | `AI_PROVIDER=openai`, `IMAGE_ANALYSIS_PROVIDER=openai`, `AI_API_KEY` | A spending limit in the OpenAI account |
-| OpenAI voice | `TTS_PROVIDER=openai`, `AI_API_KEY` | OpenAI stops `gpt-4o-mini-tts` and the other models of its speech endpoint on 6 January 2027 |
+| OpenAI voice | `TTS_PROVIDER=openai`, `AI_API_KEY` | `TTS_MODEL=gpt-realtime-2.1-mini`. Models of the speech endpoint, such as `gpt-4o-mini-tts`, and the voices `fable`, `nova` and `onyx` don't work any more |
 | Instagram | `INSTAGRAM_INTEGRATION_MODE=live`, `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI` | A Meta app with approved `instagram_basic`, `instagram_content_publish` and `pages_show_list`, and an Instagram Business or Creator account |
 | Stripe | `STRIPE_MODE=live`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_CREATOR_PRICE_ID`, `STRIPE_PRO_PRICE_ID` | A webhook to `/api/v1/billing/webhooks/stripe` for `checkout.session.completed`, `customer.subscription.created`, `.updated` and `.deleted` |
 

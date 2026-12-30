@@ -79,6 +79,8 @@ def configure_logging(log_level: str = "INFO", log_format: str = "console") -> N
         level=level,
         force=True,
     )
+    # At DEBUG this library logs the headers of each connection, and with them the OpenAI key.
+    logging.getLogger("websockets").setLevel(max(level, logging.INFO))
 
     structlog.configure(
         processors=shared_processors + [renderer],

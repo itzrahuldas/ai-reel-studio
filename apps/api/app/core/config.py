@@ -74,7 +74,7 @@ class Settings(BaseSettings):
     IMAGE_ANALYSIS_PROVIDER: Literal["openai", "mock"] = "mock"
     IMAGE_ANALYSIS_MODEL: str = "gpt-6-luna"
     TTS_PROVIDER: Literal["elevenlabs", "openai", "google", "mock"] = "mock"
-    TTS_MODEL: str = "gpt-4o-mini-tts"
+    TTS_MODEL: str = "gpt-realtime-2.1-mini"
     TTS_VOICE: str = "coral"
     AI_REQUEST_TIMEOUT_SECONDS: int = 60
     AI_MAX_RETRIES: int = 2

@@ -27,9 +27,10 @@ flow without any keys.
 The tests cover the OpenAI and Stripe code with fake clients. This repo has no record of a run
 against the real OpenAI, Instagram or Stripe services yet.
 
-OpenAI [stops](https://developers.openai.com/api/docs/deprecations) all models of its speech
-endpoint on 6 January 2027. After that date the OpenAI voice mode here won't work until it moves to
-the Realtime API. The text and image modes use `gpt-6-luna` and aren't affected.
+The text and image modes use `gpt-6-luna`. The voice uses `gpt-realtime-2.1-mini` over OpenAI's
+Realtime API, because OpenAI [stops](https://developers.openai.com/api/docs/deprecations) all models
+of its speech endpoint on 6 January 2027. This model can change words while it reads. The app
+compares its transcript with the script and shows a warning when they differ.
 
 ## What each reel costs
 
@@ -40,7 +41,6 @@ call fails or its answer can't be used. The reel page shows the calls and the to
 - The cost comes from the price list in
   [`call_log.py`](./apps/api/app/services/ai/call_log.py), which names its source and date.
 - A model without a known price gets an empty cost, never zero.
-- OpenAI's speech endpoint reports no tokens, so voice calls have a time but no cost.
 
 There is no measured cost here yet, because no paid run has been made.
 
@@ -104,7 +104,7 @@ Results from 30 December 2026:
 
 | Command | Result |
 | --- | --- |
-| `cd apps/api && pytest` | 153 passed, 65% of the lines covered |
+| `cd apps/api && pytest` | 178 passed, 65% of the lines covered |
 | `cd apps/api && ruff check .` | All checks passed |
 | `cd apps/web && npm run lint && npm run typecheck && npm run build` | No warnings or errors |
 

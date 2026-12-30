@@ -11,6 +11,10 @@ The project has no releases yet, so the entries are grouped by date.
 ### Changed
 - The default text and image model is `gpt-6-luna`, because OpenAI stops `gpt-4.1-mini` on
   14 January 2027.
+- The OpenAI voice uses `gpt-realtime-2.1-mini` over the Realtime API, because OpenAI stops its speech
+  endpoint on 6 January 2027. Voice calls now have tokens and a cost, and the reel shows a warning
+  when the spoken words differ from the script. Change `TTS_MODEL` if your `.env` names an old model.
+- Next.js is 15.5.31. Version 15.3.0 is affected by CVE-2025-66478.
 - The documentation is down to six files that describe what the code does.
 
 ### Fixed

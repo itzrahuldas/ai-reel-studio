@@ -1,6 +1,7 @@
 """Every AI call must be recorded with its model, tokens, cost and time."""
 
 import asyncio
+import base64
 import json
 import uuid
 from decimal import Decimal
@@ -8,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 import structlog
+from openai.types.realtime import RealtimeResponseUsage
 
 from app.core.config import settings
 from app.core.logging import configure_logging, redact_sensitive_fields
@@ -61,9 +63,8 @@ class FakeOpenAI:
 
     def __init__(self, **_kwargs) -> None:
         self.responses = SimpleNamespace(with_raw_response=SimpleNamespace(parse=self._parse))
-        self.audio = SimpleNamespace(
-            speech=SimpleNamespace(with_streaming_response=SimpleNamespace(create=self._speech))
-        )
+        connection = FakeRealtimeConnection()
+        self.realtime = SimpleNamespace(connect=lambda **_kwargs: connection)
 
     async def _parse(self, *, text_format, **kwargs):
         self.requests.append(kwargs)
@@ -78,18 +79,40 @@ class FakeOpenAI:
             answer = answer[:50]
         return FakeRawResponse(text_format, answer, _usage(3_000, 800, cached=1_000))
 
-    def _speech(self, **_kwargs):
-        class _Stream:
-            async def __aenter__(self):
-                return self
 
-            async def __aexit__(self, *_exc):
-                return False
+class FakeRealtimeConnection:
+    """Speaks for one second. test_realtime_voice.py covers the messages in detail."""
 
-            async def stream_to_file(self, path):
-                path.write_bytes(b"mp3")
+    transcript = PLAN.voiceover_text
 
-        return _Stream()
+    def __init__(self) -> None:
+        self.response = SimpleNamespace(create=self._create)
+
+    async def enter(self):
+        return self
+
+    async def close(self) -> None:
+        pass
+
+    async def _create(self, **_kwargs) -> None:
+        pass
+
+    async def __aiter__(self):
+        audio = base64.b64encode(b"\x01\x00" * 24_000).decode()
+        usage = RealtimeResponseUsage.model_validate(
+            {
+                "input_tokens": 50,
+                "output_tokens": 240,
+                "input_token_details": {"text_tokens": 50, "cached_tokens": 0},
+                "output_token_details": {"text_tokens": 40, "audio_tokens": 200},
+            }
+        )
+        yield SimpleNamespace(type="response.output_audio.delta", delta=audio)
+        yield SimpleNamespace(
+            type="response.output_audio_transcript.done", transcript=self.transcript
+        )
+        response = SimpleNamespace(status="completed", usage=usage)
+        yield SimpleNamespace(type="response.done", response=response)
 
 
 class FakeDb:
@@ -130,7 +153,7 @@ def openai_pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "AI_API_KEY", "test-key")
     monkeypatch.setattr(settings, "AI_MODEL", "gpt-6-luna")
     monkeypatch.setattr(settings, "IMAGE_ANALYSIS_MODEL", "gpt-6-luna")
-    monkeypatch.setattr(settings, "TTS_MODEL", "gpt-4o-mini-tts")
+    monkeypatch.setattr(settings, "TTS_MODEL", "gpt-realtime-2.1-mini")
     monkeypatch.setattr(settings, "LOCAL_STORAGE_PATH", str(tmp_path))
     monkeypatch.setattr(openai_provider, "AsyncOpenAI", FakeOpenAI)
     monkeypatch.setattr(FakeOpenAI, "fail_plan", False)
@@ -184,19 +207,31 @@ async def test_each_call_of_a_reel_is_saved_with_model_tokens_cost_and_time(open
     assert [(c.operation, c.provider, c.model) for c in calls] == [
         ("image_analysis", "openai", "gpt-6-luna"),
         ("creative_plan", "openai", "gpt-6-luna"),
-        ("voiceover", "openai", "gpt-4o-mini-tts"),
+        ("voiceover", "openai", "gpt-realtime-2.1-mini"),
     ]
     assert [(c.input_tokens, c.cached_input_tokens, c.output_tokens) for c in calls] == [
         (1_000, 0, 200),
         (3_000, 1_000, 800),
-        (None, None, None),
+        (50, 0, 240),
     ]
-    # The speech endpoint returns audio without token counts, so its cost stays unknown.
-    assert [c.cost_usd for c in calls] == [Decimal("0.0002"), Decimal("0.00061"), None]
+    assert [c.cost_usd for c in calls] == [
+        Decimal("0.0002"),
+        Decimal("0.00061"),
+        Decimal("0.004126"),
+    ]
     assert all(c.succeeded for c in calls)
     assert calls[0].duration_ms >= 15
     assert {c.job_id for c in calls} == {openai_pipeline.job.id}
     assert {c.project_id for c in calls} == {openai_pipeline.project.id}
+
+
+async def test_a_voice_that_changed_the_words_is_shown_to_the_user(openai_pipeline, monkeypatch):
+    monkeypatch.setattr(FakeRealtimeConnection, "transcript", "Fresh tea every morning.")
+
+    assert await openai_pipeline.run() is True
+
+    version = openai_pipeline.db.records[ReelVersion]
+    assert version.edit_metadata["generation_warnings"] == [openai_provider.WORDING_WARNING]
 
 
 async def test_calls_are_still_saved_when_the_generation_fails(openai_pipeline, monkeypatch):
@@ -287,14 +322,14 @@ def test_the_api_returns_the_totals_of_a_reel_only_to_its_owner(
     usage = client.get(f"{reel}/ai-usage", headers=owner).json()
     assert client.get(f"{reel}/ai-usage", headers=stranger).status_code == 404
 
-    # Two versions of the reel, three calls each. The two voiceover calls have no known cost.
+    # Two versions of the reel, three calls each.
     assert [call["operation"] for call in usage["calls"]] == [
         "image_analysis", "creative_plan", "voiceover",
     ] * 2
-    assert usage["input_tokens"] == 2 * (1_000 + 3_000)
-    assert usage["output_tokens"] == 2 * (200 + 800)
-    assert usage["cost_usd"] == pytest.approx(2 * (0.0002 + 0.00061))
-    assert usage["calls_without_cost"] == 2
+    assert usage["input_tokens"] == 2 * (1_000 + 3_000 + 50)
+    assert usage["output_tokens"] == 2 * (200 + 800 + 240)
+    assert usage["cost_usd"] == pytest.approx(2 * (0.0002 + 0.00061 + 0.004126))
+    assert usage["calls_without_cost"] == 0
     assert usage["duration_ms"] == sum(call["duration_ms"] for call in usage["calls"])
 
 

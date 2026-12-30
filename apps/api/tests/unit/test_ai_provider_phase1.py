@@ -139,17 +139,16 @@ async def test_mock_tts_generation_creates_media_asset(tmp_path, monkeypatch):
     version = SimpleNamespace(id=uuid.uuid4())
     db = FakeAsyncDb()
 
-    asset, duration = await _generate_voiceover_asset(
+    asset, voiceover = await _generate_voiceover_asset(
         db=db,
         project=project,
         version=version,
         text="This is a short voiceover.",
         provider=MockTTSProvider(),
-        provider_name="mock",
     )
 
     assert asset.asset_type == MediaAssetType.AUDIO
-    assert duration > 0
+    assert voiceover.duration_seconds > 0
     assert Path(tmp_path, asset.s3_key).exists()
 
 

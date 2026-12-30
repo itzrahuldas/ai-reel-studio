@@ -28,7 +28,7 @@ from app.models.models import (
     WorkspaceMember,
 )
 from app.schemas.schemas import CreateReelProjectRequest
-from app.services.ai.base import TTSProvider
+from app.services.ai.base import TTSProvider, TTSVoiceoverResult
 from app.services.ai.call_log import AICallRecord, start_call_log
 from app.services.render_service import get_media_asset_for_user
 from app.services.usage_service import consume_usage
@@ -218,13 +218,11 @@ async def _generate_voiceover_asset(
     version: ReelVersion,
     text: str,
     provider: TTSProvider,
-    provider_name: str,
-) -> tuple[MediaAsset, float]:
+) -> tuple[MediaAsset, TTSVoiceoverResult]:
     """Generate voiceover audio and persist it as a MediaAsset."""
     voiceovers_dir = Path(settings.LOCAL_STORAGE_PATH) / "voiceovers"
     voiceovers_dir.mkdir(parents=True, exist_ok=True)
-    extension = "mp3" if provider_name == "openai" else "wav"
-    filename = f"voiceover_{version.id}.{extension}"
+    filename = f"voiceover_{version.id}.wav"
     output_path = voiceovers_dir / filename
     result = await provider.generate_voiceover(
         text=text,
@@ -240,7 +238,7 @@ async def _generate_voiceover_asset(
         s3_key=f"voiceovers/{filename}",
         s3_bucket="local",
         filename=filename,
-        mime_type="audio/mpeg" if result.format == "mp3" else "audio/wav",
+        mime_type="audio/wav",
         file_size=file_size,
         status=MediaAssetStatus.READY if file_size > 0 else MediaAssetStatus.ERROR,
         metadata_={
@@ -253,7 +251,7 @@ async def _generate_voiceover_asset(
     db.add(asset)
     await db.flush()
     result.audio_asset_id = str(asset.id)
-    return asset, result.duration_seconds
+    return asset, result
 
 
 def _save_ai_calls(
@@ -347,18 +345,20 @@ async def _run_provider_pipeline_with_db(
         tts_duration = None
         if plan.voiceover_text:
             try:
-                voiceover_asset, tts_duration = await _generate_voiceover_asset(
+                voiceover_asset, voiceover = await _generate_voiceover_asset(
                     db=db,
                     project=project,
                     version=version,
                     text=plan.voiceover_text,
                     provider=bundle.tts,
-                    provider_name=bundle.tts_provider,
                 )
                 tts_status = "generated"
+                tts_duration = voiceover.duration_seconds
+                if voiceover.warning:
+                    warnings.append(voiceover.warning)
                 plan.subtitle_lines = align_subtitle_lines(
                     plan.subtitle_lines,
-                    float(tts_duration),
+                    tts_duration,
                 )
             except Exception as exc:
                 tts_error = sanitize_provider_error(exc)

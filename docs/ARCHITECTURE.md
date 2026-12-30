@@ -65,14 +65,12 @@ answer fails the job and never reaches the renderer.
 nothing about tokens or money. `app/services/ai/call_log.py` does that part:
 
 - `track_ai_call()` wraps every provider call and records model, tokens, cost and time. A retry
-  inside the OpenAI client is part of the same call.
+  is part of the same call.
 - The pipeline saves the records as rows in `ai_calls`, also when the generation fails, because a
   failed call can still cost money. If a worker is killed in the middle of a job, the calls of that
   job are lost.
-- The cost comes from `MODEL_PRICES`, which names its source and date. A model that isn't in the
-  list gets an empty cost, never zero.
-- OpenAI's speech endpoint returns audio without token counts, so the cost of a voiceover is
-  recorded as unknown.
+- The cost comes from `MODEL_PRICES`, and for the voice from `REALTIME_PRICES`. Both name their
+  source and date. A model that isn't in the lists gets an empty cost, never zero.
 - `GET /reel-projects/{id}/ai-usage` returns the calls and totals of a reel. The reel page shows
   them.
 
@@ -82,6 +80,7 @@ nothing about tokens or money. `app/services/ai/call_log.py` does that part:
 | --- | --- |
 | Celery instead of FastAPI background tasks | Rendering takes long and must survive an API restart. Each queue can be scaled alone. |
 | A new database engine inside each Celery task | `asyncio.run()` starts a new event loop per task, and asyncpg connections can't move between loops. |
+| The voice comes from the Realtime API | OpenAI stops its speech endpoint on 6 January 2027. The new model reports its tokens, but it may change words, so the app checks the transcript. |
 | Mock providers by default | Anyone can run the whole flow without keys, and CI never calls a paid API. |
 | The job ID as key for the quota | Celery can run a task twice. The same job is counted once. |
 | Official Instagram Graph API only | Password automation breaks Instagram's rules. |
