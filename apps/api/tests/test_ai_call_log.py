@@ -2,19 +2,15 @@
 
 import asyncio
 import json
-import os
 import uuid
 from decimal import Decimal
 from types import SimpleNamespace
 
-import psycopg2
 import pytest
 import structlog
-from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from app.core.logging import configure_logging, redact_sensitive_fields
-from app.main import app
 from app.models.models import AICall, GenerationJob, JobStatus, ReelProject, ReelVersion
 from app.services import reel_project
 from app.services.ai import call_log, openai_provider
@@ -43,14 +39,28 @@ def _usage(input_tokens: int, output_tokens: int, cached: int = 0, cache_write: 
     )
 
 
+class FakeRawResponse:
+    """Like the real one: the answer is only checked against the model in parse()."""
+
+    def __init__(self, text_format, answer: str, usage: SimpleNamespace) -> None:
+        self._text_format = text_format
+        self._answer = answer
+        body = {"usage": vars(usage) | {"input_tokens_details": vars(usage.input_tokens_details)}}
+        self.http_response = SimpleNamespace(json=lambda: body)
+
+    def parse(self) -> SimpleNamespace:
+        return SimpleNamespace(output_parsed=self._text_format.model_validate_json(self._answer))
+
+
 class FakeOpenAI:
     """Stands in for the OpenAI client: fixed answers, fixed token counts, no network."""
 
     fail_plan = False
+    cut_off_plan = False
     requests: list[dict] = []
 
     def __init__(self, **_kwargs) -> None:
-        self.responses = SimpleNamespace(parse=self._parse)
+        self.responses = SimpleNamespace(with_raw_response=SimpleNamespace(parse=self._parse))
         self.audio = SimpleNamespace(
             speech=SimpleNamespace(with_streaming_response=SimpleNamespace(create=self._speech))
         )
@@ -59,13 +69,14 @@ class FakeOpenAI:
         self.requests.append(kwargs)
         await asyncio.sleep(0.03)
         if text_format is ImageAnalysisResult:
-            return SimpleNamespace(
-                output_parsed=ImageAnalysisResult(description="A cup of coffee."),
-                usage=_usage(1_000, 200),
-            )
+            image = ImageAnalysisResult(description="A cup of coffee.")
+            return FakeRawResponse(text_format, image.model_dump_json(), _usage(1_000, 200))
         if self.fail_plan:
             raise RuntimeError("provider down sk-test-secret")
-        return SimpleNamespace(output_parsed=PLAN, usage=_usage(3_000, 800, cached=1_000))
+        answer = PLAN.model_dump_json()
+        if self.cut_off_plan:
+            answer = answer[:50]
+        return FakeRawResponse(text_format, answer, _usage(3_000, 800, cached=1_000))
 
     def _speech(self, **_kwargs):
         class _Stream:
@@ -123,6 +134,7 @@ def openai_pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "LOCAL_STORAGE_PATH", str(tmp_path))
     monkeypatch.setattr(openai_provider, "AsyncOpenAI", FakeOpenAI)
     monkeypatch.setattr(FakeOpenAI, "fail_plan", False)
+    monkeypatch.setattr(FakeOpenAI, "cut_off_plan", False)
     monkeypatch.setattr(FakeOpenAI, "requests", [])
 
     image = tmp_path / "source.jpg"
@@ -197,6 +209,30 @@ async def test_calls_are_still_saved_when_the_generation_fails(openai_pipeline, 
     assert (plan.succeeded, plan.error_type, plan.cost_usd) == (False, "RuntimeError", None)
 
 
+async def test_a_badly_shaped_answer_still_costs_money(openai_pipeline, monkeypatch):
+    monkeypatch.setattr(FakeOpenAI, "cut_off_plan", True)
+
+    assert await openai_pipeline.run() is False
+
+    plan = openai_pipeline.db.ai_calls[1]
+    assert (plan.succeeded, plan.error_type) == (False, "ValidationError")
+    assert (plan.input_tokens, plan.output_tokens) == (3_000, 800)
+    assert plan.cost_usd == Decimal("0.00061")
+
+
+async def test_a_cancelled_call_is_not_recorded_as_a_success():
+    calls = start_call_log()
+
+    async def slow_call() -> None:
+        with track_ai_call("creative_plan", "openai", "gpt-6-luna"):
+            await asyncio.sleep(10)
+
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(slow_call(), timeout=0.01)
+
+    assert (calls[0].succeeded, calls[0].error_type) == (False, "CancelledError")
+
+
 async def test_mock_calls_are_recorded_as_free(openai_pipeline, monkeypatch):
     for name in ("AI_PROVIDER", "IMAGE_ANALYSIS_PROVIDER", "TTS_PROVIDER"):
         monkeypatch.setattr(settings, name, "mock")
@@ -237,39 +273,19 @@ def test_a_secret_in_a_token_count_field_is_still_hidden():
     assert event == {"input_tokens": "[REDACTED]", "token": "[REDACTED]"}
 
 
-def _database_is_migrated() -> bool:
-    try:
-        url = settings.DATABASE_URL.replace("+asyncpg", "")
-        with psycopg2.connect(url, connect_timeout=2) as conn, conn.cursor() as cursor:
-            cursor.execute("SELECT to_regclass('ai_calls')")
-            return cursor.fetchone()[0] is not None
-    except psycopg2.OperationalError:
-        return False
-
-
-@pytest.mark.skipif(
-    not os.getenv("CI") and not _database_is_migrated(),
-    reason="needs a Postgres with the migrations applied (always runs in CI)",
-)
-def test_the_api_returns_the_totals_of_a_reel_only_to_its_owner(openai_pipeline, monkeypatch):
+def test_the_api_returns_the_totals_of_a_reel_only_to_its_owner(
+    openai_pipeline, client, new_user, monkeypatch
+):
     monkeypatch.setattr(settings, "GENERATION_MODE", "sync")
+    owner, stranger = new_user(), new_user()
+    created = client.post(
+        "/api/v1/reel-projects/", json={"prompt": "Reel for a coffee shop"}, headers=owner
+    )
+    reel = f"/api/v1/reel-projects/{created.json()['project']['id']}"
+    assert client.post(f"{reel}/regenerate", headers=owner).status_code == 201
 
-    def register(client: TestClient) -> dict[str, str]:
-        user = {"email": f"{uuid.uuid4()}@example.com", "password": "only-for-this-test"}
-        assert client.post("/api/v1/auth/register", json=user).status_code == 201
-        token = client.post("/api/v1/auth/login", json=user).json()["access_token"]
-        return {"Authorization": f"Bearer {token}"}
-
-    with TestClient(app) as client:
-        owner, stranger = register(client), register(client)
-        created = client.post(
-            "/api/v1/reel-projects/", json={"prompt": "Reel for a coffee shop"}, headers=owner
-        )
-        reel = f"/api/v1/reel-projects/{created.json()['project']['id']}"
-        assert client.post(f"{reel}/regenerate", headers=owner).status_code == 201
-
-        usage = client.get(f"{reel}/ai-usage", headers=owner).json()
-        assert client.get(f"{reel}/ai-usage", headers=stranger).status_code == 404
+    usage = client.get(f"{reel}/ai-usage", headers=owner).json()
+    assert client.get(f"{reel}/ai-usage", headers=stranger).status_code == 404
 
     # Two versions of the reel, three calls each. The two voiceover calls have no known cost.
     assert [call["operation"] for call in usage["calls"]] == [
@@ -307,3 +323,23 @@ async def test_temperature_is_only_sent_when_reasoning_is_off(
     plan_request = FakeOpenAI.requests[-1]
     sent = {k: v for k, v in plan_request.items() if k in {"reasoning", "temperature"}}
     assert sent == expected
+
+
+def test_a_failed_generation_keeps_its_calls_in_the_database(
+    openai_pipeline, client, new_user, monkeypatch
+):
+    monkeypatch.setattr(settings, "GENERATION_MODE", "sync")
+    monkeypatch.setattr(FakeOpenAI, "fail_plan", True)
+    owner = new_user()
+    created = client.post(
+        "/api/v1/reel-projects/", json={"prompt": "Reel for a coffee shop"}, headers=owner
+    )
+    reel = f"/api/v1/reel-projects/{created.json()['project']['id']}"
+
+    usage = client.get(f"{reel}/ai-usage", headers=owner).json()
+
+    assert [(c["operation"], c["succeeded"]) for c in usage["calls"]] == [
+        ("image_analysis", True),
+        ("creative_plan", False),
+    ]
+    assert usage["calls_without_cost"] == 1

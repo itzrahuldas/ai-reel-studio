@@ -9,11 +9,12 @@ from pathlib import Path
 
 import structlog
 from openai import APIConnectionError, APIError, APITimeoutError, AsyncOpenAI, RateLimitError
+from openai.types.responses import ParsedResponse, ResponseUsage
 from pydantic import ValidationError
 
 from app.core.config import settings
 from app.services.ai.base import ImageAnalysisProvider, LLMProvider, TTSProvider, TTSResult
-from app.services.ai.call_log import track_ai_call
+from app.services.ai.call_log import AICallRecord, track_ai_call
 from app.services.ai.schemas import (
     AIProviderConfigurationError,
     AIProviderRuntimeError,
@@ -94,6 +95,14 @@ class _OpenAIBase:
             max_retries=settings.AI_MAX_RETRIES,
         )
 
+    async def _parse(self, call: AICallRecord, **request: object) -> ParsedResponse:
+        """Ask for a structured answer. OpenAI also bills an answer that can't be parsed, so save
+        the token usage first."""
+        raw = await self.client.responses.with_raw_response.parse(**request)
+        usage = raw.http_response.json().get("usage")
+        call.set_usage(ResponseUsage.construct(**usage) if usage else None)
+        return raw.parse()
+
     @staticmethod
     def _model(value: str | None, default: str) -> str:
         return value.strip() if value and value.strip() else default
@@ -116,7 +125,8 @@ class OpenAICreativePlannerProvider(_OpenAIBase, LLMProvider):
         }
         try:
             with track_ai_call("creative_plan", "openai", model) as call:
-                response = await self.client.responses.parse(
+                response = await self._parse(
+                    call,
                     model=model,
                     input=[
                         {"role": "system", "content": system_prompt},
@@ -132,7 +142,6 @@ class OpenAICreativePlannerProvider(_OpenAIBase, LLMProvider):
                     **_temperature(),
                     text_format=CreativePlan,
                 )
-                call.set_usage(getattr(response, "usage", None))
             parsed = getattr(response, "output_parsed", None)
             if parsed is None:
                 output_text = getattr(response, "output_text", "")
@@ -214,7 +223,8 @@ class OpenAIImageAnalysisProvider(_OpenAIBase, ImageAnalysisProvider):
         image_url = self._as_image_url(image_path_or_url)
         try:
             with track_ai_call("image_analysis", "openai", model) as call:
-                response = await self.client.responses.parse(
+                response = await self._parse(
+                    call,
                     model=model,
                     input=[
                         {
@@ -237,7 +247,6 @@ class OpenAIImageAnalysisProvider(_OpenAIBase, ImageAnalysisProvider):
                     **_reasoning(),
                     text_format=ImageAnalysisResult,
                 )
-                call.set_usage(getattr(response, "usage", None))
             parsed = getattr(response, "output_parsed", None)
             if parsed is None:
                 parsed = ImageAnalysisResult.model_validate_json(response.output_text)

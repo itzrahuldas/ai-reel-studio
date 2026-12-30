@@ -97,9 +97,10 @@ def start_call_log() -> list[AICallRecord]:
 
 @contextmanager
 def track_ai_call(operation: str, provider: str, model: str) -> Iterator[AICallRecord]:
-    """Time one provider call and record it, also when it fails.
+    """Time one provider call and record it, also when it fails or is cancelled.
 
-    The cost of a failed call is unknown (None), because the provider may still charge for it.
+    A failed call without token counts has an unknown cost (None), because the provider may still
+    charge for it. Retries inside the OpenAI client count as one call.
     """
     call = AICallRecord(operation=operation, provider=provider, model=model)
     if provider == "mock":
@@ -107,7 +108,7 @@ def track_ai_call(operation: str, provider: str, model: str) -> Iterator[AICallR
     started = time.perf_counter()
     try:
         yield call
-    except Exception as exc:
+    except BaseException as exc:
         call.succeeded = False
         call.error_type = type(exc).__name__
         raise
