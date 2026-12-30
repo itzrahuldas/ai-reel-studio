@@ -1,11 +1,9 @@
 import importlib
 import os
-import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from worker_imports import worker_import_context
 
 os.environ["DEBUG"] = "false"
 os.environ.setdefault("APP_ENV", "test")
@@ -13,38 +11,8 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key-for-worker-scheduler-tests"
 os.environ.setdefault("TOKEN_ENCRYPTION_KEY", "a" * 64)
 
 
-@contextmanager
-def _worker_import_context() -> Iterator[None]:
-    """Import worker modules before API modules, matching the worker image."""
-    api_root = Path(__file__).resolve().parents[1]
-    worker_root = Path(__file__).resolve().parents[2] / "worker"
-    saved_path = sys.path[:]
-    saved_modules = {
-        name: module
-        for name, module in sys.modules.items()
-        if name == "app" or name.startswith("app.")
-    }
-
-    for name in list(sys.modules):
-        if name == "app" or name.startswith("app."):
-            del sys.modules[name]
-
-    sys.path[:] = [str(worker_root), str(api_root)] + [
-        path for path in sys.path if path not in {str(worker_root), str(api_root)}
-    ]
-
-    try:
-        yield
-    finally:
-        for name in list(sys.modules):
-            if name == "app" or name.startswith("app."):
-                del sys.modules[name]
-        sys.modules.update(saved_modules)
-        sys.path[:] = saved_path
-
-
 def test_scheduler_task_routes_to_scheduler_queue() -> None:
-    with _worker_import_context():
+    with worker_import_context():
         worker_main = importlib.import_module("app.main")
         worker_main.celery_app.set_current()
         scheduler = importlib.import_module("app.tasks.scheduler")
@@ -70,7 +38,7 @@ def test_worker_compose_queues_keep_scheduler_off_generation_workers() -> None:
 
 
 def test_scheduler_imports_with_worker_namespace_package() -> None:
-    with _worker_import_context():
+    with worker_import_context():
         scheduler = importlib.import_module("app.tasks.scheduler")
         config = importlib.import_module("app.core.config")
 
@@ -80,7 +48,7 @@ def test_scheduler_imports_with_worker_namespace_package() -> None:
 
 @pytest.mark.asyncio
 async def test_scheduler_session_scope_disposes_local_engine(monkeypatch) -> None:
-    with _worker_import_context():
+    with worker_import_context():
         scheduler = importlib.import_module("app.tasks.scheduler")
         fake_engine = _FakeEngine()
         fake_session = _FakeSession()
@@ -109,7 +77,7 @@ async def test_scheduler_session_scope_disposes_local_engine(monkeypatch) -> Non
 
 
 def test_generation_worker_imports_still_validate() -> None:
-    with _worker_import_context():
+    with worker_import_context():
         generate_reel = importlib.import_module("app.tasks.generate_reel")
         reel_project_service = importlib.import_module("app.services.reel_project")
 

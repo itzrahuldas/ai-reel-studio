@@ -12,13 +12,10 @@ Covers:
 
 import importlib
 import os
-import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from worker_imports import worker_import_context
 
 os.environ["DEBUG"] = "false"
 os.environ.setdefault("APP_ENV", "test")
@@ -26,41 +23,12 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key-for-worker-render-tests")
 os.environ.setdefault("TOKEN_ENCRYPTION_KEY", "a" * 64)
 
 
-@contextmanager
-def _worker_import_context() -> Iterator[None]:
-    api_root = Path(__file__).resolve().parents[1]
-    worker_root = Path(__file__).resolve().parents[2] / "worker"
-    saved_path = sys.path[:]
-    saved_modules = {
-        name: module
-        for name, module in sys.modules.items()
-        if name == "app" or name.startswith("app.")
-    }
-
-    for name in list(sys.modules):
-        if name == "app" or name.startswith("app."):
-            del sys.modules[name]
-
-    sys.path[:] = [str(worker_root), str(api_root)] + [
-        path for path in sys.path if path not in {str(worker_root), str(api_root)}
-    ]
-
-    try:
-        yield
-    finally:
-        for name in list(sys.modules):
-            if name == "app" or name.startswith("app."):
-                del sys.modules[name]
-        sys.modules.update(saved_modules)
-        sys.path[:] = saved_path
-
-
 # ── render_session_scope isolation test ───────────────────────────────────────
 
 @pytest.mark.asyncio
 async def test_render_session_scope_disposes_local_engine(monkeypatch) -> None:
     """render_session_scope must create a fresh engine and dispose it on exit."""
-    with _worker_import_context():
+    with worker_import_context():
         render_task_mod = importlib.import_module("app.tasks.render_reel")
         fake_engine = _FakeEngine()
         fake_session = _FakeSession()
@@ -95,7 +63,7 @@ def test_render_task_uses_pipeline_with_db_not_inline(monkeypatch) -> None:
     The task must call _run_render_pipeline_with_db via _run_render_with_isolated_session.
     _run_render_pipeline_inline (which opens AsyncSessionLocal) must NOT be called.
     """
-    with _worker_import_context():
+    with worker_import_context():
         render_task_mod = importlib.import_module("app.tasks.render_reel")
         render_service_mod = importlib.import_module("app.services.render_service")
 
@@ -136,7 +104,7 @@ def test_render_task_uses_pipeline_with_db_not_inline(monkeypatch) -> None:
 # ── Failed pipeline → task returns failed, no complete log ───────────────────
 
 def test_render_task_returns_failed_without_complete_log(monkeypatch) -> None:
-    with _worker_import_context():
+    with worker_import_context():
         render_service = importlib.import_module("app.services.render_service")
         render_task = importlib.import_module("app.tasks.render_reel")
         fake_logger = _FakeLogger()
@@ -168,7 +136,7 @@ def test_render_task_returns_failed_without_complete_log(monkeypatch) -> None:
 # ── Raising pipeline → task error-logs and returns failed ────────────────────
 
 def test_render_task_exception_returns_failed(monkeypatch) -> None:
-    with _worker_import_context():
+    with worker_import_context():
         render_service = importlib.import_module("app.services.render_service")
         render_task = importlib.import_module("app.tasks.render_reel")
         fake_logger = _FakeLogger()
@@ -204,7 +172,7 @@ def test_render_task_exception_returns_failed(monkeypatch) -> None:
 @pytest.mark.asyncio
 async def test_inline_pipeline_delegates_to_with_db(monkeypatch) -> None:
     """_run_render_pipeline_inline must open AsyncSessionLocal and pass it to _with_db."""
-    with _worker_import_context():
+    with worker_import_context():
         render_service = importlib.import_module("app.services.render_service")
 
         fake_session = _FakeSession()

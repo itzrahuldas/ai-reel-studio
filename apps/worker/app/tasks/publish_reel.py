@@ -13,7 +13,6 @@ from fastapi import HTTPException
 
 from app.core.config import settings
 from app.core.security import decrypt_token
-from app.db.session import AsyncSessionLocal
 from app.integrations.instagram.client import InstagramClient
 from app.integrations.instagram.errors import (
     InstagramContainerError,
@@ -31,6 +30,7 @@ from app.models.models import (
     UsageEventType,
 )
 from app.services.usage_service import consume_usage
+from app.tasks.scheduler import scheduler_session_scope
 
 logger = structlog.get_logger(__name__)
 
@@ -248,7 +248,8 @@ def publish_reel_task(self, publish_job_id: str) -> str:
     logger.info("celery.publish_reel_task.started", job_id=publish_job_id)
 
     async def _run():
-        async with AsyncSessionLocal() as db:
+        # Each task has its own event loop, so it also needs its own database connection
+        async with scheduler_session_scope() as db:
             await run_publish_pipeline(db, publish_job_id)
 
     asyncio.run(_run())
