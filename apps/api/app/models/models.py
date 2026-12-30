@@ -136,6 +136,10 @@ class UsageEventType(enum.StrEnum):
 
 class TimestampMixin:
     """Adds created_at and updated_at to any model."""
+    # Read updated_at back with each UPDATE. Otherwise it expires, and an API response that needs it
+    # fails, because async code can't load a column on access.
+    __mapper_args__ = {"eager_defaults": True}
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
